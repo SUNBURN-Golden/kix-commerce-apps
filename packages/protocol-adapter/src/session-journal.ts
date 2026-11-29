@@ -483,13 +483,14 @@ export class SessionJournal {
         }
       });
     };
+    const mergedHistory = () => markerHistory !== null && candidate !== null
+      ? quarantinedHistory(markerHistory, candidate)
+      : markerHistory ?? candidate;
     // A marker can change before comparison or during readback. Use the latest
     // observed bytes for the next comparison and keep history from every marker.
     for (let attempt = 0; attempt < 3; attempt += 1) {
       markerChanged = false;
-      const combined = markerHistory !== null && candidate !== null
-        ? quarantinedHistory(markerHistory, candidate)
-        : markerHistory ?? candidate;
+      const combined = mergedHistory();
       if (combined === null) return;
 
       const recovered = opening ? { ...combined, records: combined.records.map(copyRecord) } : combined;
@@ -503,17 +504,16 @@ export class SessionJournal {
       }
       if (markerChanged) continue;
       if (expected !== null) break;
-      // Under quota, preserve at least the in-memory history or the session fence.
-      if (this.env !== null && combined !== this.env && save(serialize(this.env))) return;
-      if (!markerChanged && save(JSON.stringify({ v: SESSION_JOURNAL_VERSION, cause, raw: "" }))) return;
+      // Under quota, save at least the earlier history or the session fence.
+      if (this.env !== null && combined !== this.env && save(serialize(this.env))) break;
+      if (!markerChanged && save(JSON.stringify({ v: SESSION_JOURNAL_VERSION, cause, raw: "" }))) break;
       if (!markerChanged) break;
     }
-    // When the store refuses the extension, show the last saved checkpoint on open.
-    const last = checkpoint ?? markerHistory;
-    if (opening && last !== null) {
-      this.env = last;
-      this.recoveredAtOpen = this.markInFlight(last, "RECOVERED_AFTER_RELOAD");
-    }
+    // Retain all observed records and counters even when only a smaller checkpoint fits.
+    const history = mergedHistory();
+    if (history === null) return;
+    this.env = history;
+    if (opening) this.recoveredAtOpen = this.markInFlight(history, "RECOVERED_AFTER_RELOAD");
   }
 
   private markInFlight(env: Envelope, code: string): number {

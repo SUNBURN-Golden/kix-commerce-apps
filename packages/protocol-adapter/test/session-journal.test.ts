@@ -791,26 +791,37 @@ it.each(["UNKNOWN", "IN_FLIGHT"] as const)("keeps a divergent journal's %s suffi
   store.throwOnSet = true;
   expect(first.markUnknown("intent-1", "JOURNAL_SETTLE_FAILED")).toBe(false);
   store.throwOnSet = false;
+  const [firstRecord] = first.records();
 
   const second = openSessionJournal(store);
   expect(second.records()[0]).toMatchObject({ outcome: "UNKNOWN", code: "RECOVERED_AFTER_RELOAD" });
   expect(begin(second, 2).ok).toBe(true);
   if (outcome === "UNKNOWN") expect(second.settle("intent-2", "UNKNOWN", "RESPONSE_LOST").ok).toBe(true);
+  const pending = second.records()[1];
+  const recovered = { ...pending, outcome: "UNKNOWN", code: outcome === "UNKNOWN" ? "RESPONSE_LOST" : "RECOVERED_AFTER_RELOAD" };
   const newer = store.getItem(SESSION_JOURNAL_KEY)!;
-  const trusted = blob({ loads: 1, nextSeq: 2 }, [...first.records()]);
+  const trusted = blob({ loads: 1, nextSeq: 2 }, [firstRecord]);
   store.quota = trusted.length;
 
   const lost = { kind: "evidence-lost", cause: "LOST_DURING_SESSION" };
   expect(first.verify()).toEqual(lost);
-  expect(first.records()).toMatchObject([{ intentRef: "intent-1", outcome: "UNKNOWN", code: "JOURNAL_SETTLE_FAILED" }]);
+  expect(store.getItem(SESSION_JOURNAL_QUARANTINE_KEY)).toBe(trusted);
+  expect(first.records()).toEqual([firstRecord, pending]);
+  expect([first.load(), first.nextSeq()]).toEqual([2, 3]);
+  expect(begin(first, 3)).toEqual({ ok: false, reason: "EVIDENCE_LOST" });
+  expect(first.settle("intent-2", "CONFIRMED", null)).toEqual({ ok: false, reason: "EVIDENCE_LOST" });
   // Also reopen a marker written in the earlier wrapped format.
   if (outcome === "UNKNOWN") {
     store.data.set(SESSION_JOURNAL_QUARANTINE_KEY, JSON.stringify({ v: 1, cause: lost.cause, raw: trusted }));
   }
+  const marker = store.getItem(SESSION_JOURNAL_QUARANTINE_KEY);
   store.throwOnSet = true;
   const refused = openSessionJournal(store);
   expect(refused.status()).toEqual(lost);
-  expect(refused.records()).toEqual(first.records());
+  expect(refused.records()).toEqual([firstRecord, recovered]);
+  expect(refused.recoveredCount()).toBe(outcome === "IN_FLIGHT" ? 1 : 0);
+  expect([refused.load(), refused.nextSeq()]).toEqual([2, 3]);
+  expect(store.getItem(SESSION_JOURNAL_QUARANTINE_KEY)).toBe(marker);
   expect(store.getItem(SESSION_JOURNAL_KEY)).toBe(newer);
   store.throwOnSet = false;
   store.quota = newer.length;
@@ -821,10 +832,7 @@ it.each(["UNKNOWN", "IN_FLIGHT"] as const)("keeps a divergent journal's %s suffi
 
   const reopened = openSessionJournal(store);
   expect(reopened.status()).toEqual(lost);
-  expect(reopened.records()).toEqual([
-    first.records()[0],
-    { ...second.records()[1], outcome: "UNKNOWN", code: outcome === "UNKNOWN" ? "RESPONSE_LOST" : "RECOVERED_AFTER_RELOAD" },
-  ]);
+  expect(reopened.records()).toEqual([firstRecord, recovered]);
   expect([reopened.load(), reopened.nextSeq()]).toEqual([2, 3]);
   expect(begin(reopened, 3)).toEqual({ ok: false, reason: "EVIDENCE_LOST" });
   expect(store.getItem(SESSION_JOURNAL_KEY)).toBe(older);
