@@ -503,6 +503,45 @@ it("restores clean history and the load/sequence counters when storage is rolled
   expect(begin(reopened, 1)).toEqual({ ok: false, reason: "DUPLICATE_INTENT" });
 });
 
+it.each(["before write", "during readback"])("retains a forward intent first observed %s when storage rolls back", timing => {
+  const store = new FakeSessionStore();
+  const journal = openSessionJournal(store);
+  expect(begin(journal, 1).ok).toBe(true);
+  expect(journal.settle("intent-1", "UNKNOWN", "RESPONSE_LOST").ok).toBe(true);
+  const older = store.getItem(SESSION_JOURNAL_KEY)!;
+  const other = openSessionJournal(store);
+  expect(begin(other, 2).ok).toBe(true);
+  const newer = store.getItem(SESSION_JOURNAL_KEY)!;
+  store.data.set(SESSION_JOURNAL_KEY, older);
+
+  const get = store.getItem.bind(store);
+  const set = store.setItem.bind(store);
+  if (timing === "before write") {
+    store.getItem = key => {
+      const value = get(key);
+      if (key === SESSION_JOURNAL_KEY) store.data.set(key, newer);
+      return value;
+    };
+  } else {
+    store.setItem = (key, value) => set(key, key === SESSION_JOURNAL_KEY ? newer : value);
+  }
+  expect(begin(journal, 2, "different-scope")).toEqual({ ok: false, reason: "WRITE_REFUSED" });
+  expect(get(SESSION_JOURNAL_KEY)).toBe(newer);
+  store.getItem = get;
+  store.setItem = set;
+
+  store.data.set(SESSION_JOURNAL_KEY, older);
+  expect(journal.verify()).toEqual({ kind: "ready" });
+  expect(journal.records()).toEqual(other.records());
+  expect([journal.load(), journal.nextSeq()]).toEqual([2, 3]);
+  expect(get(SESSION_JOURNAL_KEY)).toBe(newer);
+
+  const reopened = openSessionJournal(store);
+  expect(reopened.scopeBlock("subject-2")).toMatchObject({ reason: "unresolved", record: { intentRef: "intent-2", outcome: "UNKNOWN" } });
+  expect([reopened.load(), reopened.nextSeq()]).toEqual([3, 3]);
+  expect(begin(reopened, 2)).toEqual({ ok: false, reason: "DUPLICATE_INTENT" });
+});
+
 it.each(["before write", "during readback"])("checkpoints the earlier intent when begin detects rollback %s", timing => {
   const store = new FakeSessionStore();
   openSessionJournal(store);

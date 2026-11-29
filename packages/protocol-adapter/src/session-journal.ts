@@ -544,19 +544,24 @@ export class SessionJournal {
     if (byteLength(text) > this.budget.maxBytes) {
       return "JOURNAL_FULL";
     }
-    const trusted = this.env;
-    let history = trusted;
+    let history = this.env;
     let divergent = false;
     const observe = observeConflict ?? (raw => {
       if (history === null) return;
       const parsed = raw === null ? null : parseEnvelope(raw, this.budget);
       if (parsed?.kind === "bad") return;
       divergent ||= parsed === null || !extendsHistory(history, parsed.env);
-      if (parsed !== null) history = divergent ? quarantinedHistory(history, parsed.env) : parsed.env;
+      if (parsed === null) return;
+      history = divergent ? quarantinedHistory(history, parsed.env) : parsed.env;
+      if (!divergent) {
+        // Future verification must compare against the newest history already observed.
+        this.env = history;
+        this.lastWritten = raw;
+      }
     });
     if (!writeVerified(store, SESSION_JOURNAL_KEY, expected, text, observe)) {
       // A failed comparison can be the only observation of a rollback before reload.
-      if (divergent && trusted && history) this.quarantineHistory(quarantinedHistory(trusted, history));
+      if (divergent && history !== null) this.quarantineHistory(history);
       return "WRITE_REFUSED";
     }
     this.lastWritten = text;
@@ -629,8 +634,8 @@ export class SessionJournal {
 
   // -- scope ---------------------------------------------------------------
 
-  /** Why a scope may not take a new write, or null. Evidence loss and a missing store hold every scope. */
-  scopeBlock(scope: string): ScopeBlock | null {
+  /** Why a scope may not take a new write. A null scope checks session-wide fences only. */
+  scopeBlock(scope: string | null): ScopeBlock | null {
     if (this.current.kind === "evidence-lost") {
       return { reason: "evidence-lost", cause: this.current.cause };
     }

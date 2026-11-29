@@ -62,6 +62,45 @@ describe("session recovery controller", () => {
     expect(controller.state().counters).toMatchObject({ sent: 1, fenced: 0, notSent: 0 });
   });
 
+  it("sends nothing when a subscriber resumes after the write-ahead record", async () => {
+    const store = new FakeSessionStore();
+    const spy: Spy = { submits: 0 };
+    const { controller, journal, stub } = await load(store, spy, "clean");
+    const unsubscribe = controller.subscribe(() => {
+      if (journal.records()[0]?.outcome === "IN_FLIGHT") {
+        unsubscribe();
+        controller.resume();
+      }
+    });
+
+    const fence = { reason: "unresolved", intentRef: "intent-1", code: "TAB_RESUMED", inFlight: false };
+    expect(await controller.run(FIRST)).toMatchObject({ kind: "FENCED", fence });
+    expect(await controller.run(FIRST)).toMatchObject({ kind: "FENCED", fence });
+    expect(controller.state().counters).toMatchObject({ sent: 0, fenced: 2, recoveredUnknown: 1 });
+    expect(controller.state().observations).toEqual([]);
+    expect(spy.submits).toBe(0);
+    expect(stub.effects().attaches).toBe(0);
+
+    const reopened = await load(store, spy, "clean");
+    expect(await reopened.controller.run(FIRST)).toMatchObject({ kind: "FENCED", fence });
+    expect(spy.submits).toBe(0);
+  });
+
+  it("sends nothing when a subscriber installs a quarantine marker after begin", async () => {
+    const store = new FakeSessionStore();
+    const spy: Spy = { submits: 0 };
+    const { controller, stub } = await load(store, spy, "clean");
+    const unsubscribe = controller.subscribe(() => {
+      unsubscribe();
+      store.data.set(SESSION_JOURNAL_QUARANTINE_KEY, journalBlob());
+    });
+
+    expect(await controller.run(FIRST)).toMatchObject({ kind: "FENCED", fence: { reason: "evidence-lost", cause: "LOST_DURING_SESSION" } });
+    expect(controller.state().counters).toMatchObject({ sent: 0, fenced: 1 });
+    expect(spy.submits).toBe(0);
+    expect(stub.effects().attaches).toBe(0);
+  });
+
   it.each(["after begin reads the marker", "during primary readback"])("fences with zero sends when quarantine is installed %s", async timing => {
     const store = new FakeSessionStore();
     const spy: Spy = { submits: 0 };

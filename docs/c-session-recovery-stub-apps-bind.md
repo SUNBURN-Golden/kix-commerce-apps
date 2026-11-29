@@ -41,7 +41,7 @@ There is no `clear`, `remove`, `evict`, `expire`, `resend`, or `resolve` call on
 1. Verify stored history. Adopt forward history and restore a verified rollback. Missing or divergent history fences the session with `LOST_DURING_SESSION`. Damaged storage is quarantined.
 2. Gate. Evidence lost or no store holds every scope. An `UNKNOWN` or `IN_FLIGHT` record on the target's scope, from this page load or an earlier one, fences it. Then the underlying desk's own fence applies. Another scope is not affected.
 3. Write the `IN_FLIGHT` record ahead of the send and read it back. A quota error, a blocked store, a write that throws part way, and a write that silently cuts the text short all refuse the intent, put the earlier blob back, and send nothing. Check quarantine again after readback. A marker installed during the write fences the session before any send.
-4. Send once.
+4. After synchronous state observers run, verify the journal again. Send once only if the same intent still owns the in-flight scope and the session binding still matches. A resume or quarantine before dispatch fences the write with zero sends.
 5. Settle the record. If the answer cannot be recorded, the scope is locked `UNKNOWN` with `JOURNAL_SETTLE_FAILED`, and the answer is kept in memory as an observation only. The lock also holds after a reload.
 
 Before step 3 the byte check reserves room for every open record to settle as `UNKNOWN` with the longest code, so a settle never overflows. A full journal refuses the next intent (`JOURNAL_FULL`) and evicts nothing, because an eviction could drop a fence.
@@ -49,6 +49,8 @@ Before step 3 the byte check reserves room for every open record to settle as `U
 ## Recovery
 
 Opening the journal counts one page load. Every record still `IN_FLIGHT` becomes `UNKNOWN` with `RECOVERED_AFTER_RELOAD`, and the change is written. A `pageshow` with `persisted` does the same with `TAB_RESUMED`. A later answer for such a record is kept in memory as evidence and changes nothing. Intent numbers continue across loads from `nextSeq`, so no number is issued twice.
+
+Forward history observed during a failed write becomes the comparison baseline for later checks. If storage rolls back again, verification restores the observed intents and counters or fences the session.
 
 A quarantined journal retains the highest load and next sequence it has observed. Its inspection snapshot can keep both sides of a fork, including different intents with the same sequence or reference. Shared intents keep the previously recorded outcome. If a marker is replaced during checkpointing, the journal merges the observed markers with the history it read from the primary key and compares against the latest marker before saving. The snapshot can exceed the write-ahead budget and is subject to tab storage capacity. Every write stays fenced. On reopen, `IN_FLIGHT` rows recover as `UNKNOWN`. If storage accepts the newer history but refuses the larger recovery snapshot, the desk recovers the saved rows again on the next open. If storage refuses the newer history, the desk shows the last saved quarantine history on reopen.
 
