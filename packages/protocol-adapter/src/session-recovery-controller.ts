@@ -3,8 +3,10 @@ import {
   SESSION_JOURNAL_BUDGET,
   SESSION_RETENTION_POLICY,
   SESSION_SETTLE_FAILED_CODE,
+  sessionIntentKey,
   type EvidenceLostCause,
   type JournalStatus,
+  type ScopeBlock,
   type SessionJournal,
   type SessionRecord,
 } from "./session-journal.js";
@@ -155,6 +157,19 @@ function contextTagOf(contextKey: string): string {
   return sha256Hex(contextKey).slice(0, 16);
 }
 
+function scopeFence(block: ScopeBlock): SessionFence {
+  if (block.reason !== "unresolved") return block;
+  return {
+    reason: "unresolved",
+    intentRef: block.record.intentRef,
+    scope: block.record.scope,
+    code: block.record.code,
+    recovered: block.recovered,
+    earlierLoad: block.earlierLoad,
+    inFlight: block.record.outcome === "IN_FLIGHT",
+  };
+}
+
 export class SessionRecoveryController {
   private sender: SessionSender;
   private contextKey: string;
@@ -187,7 +202,11 @@ export class SessionRecoveryController {
 
   private notify(): void {
     for (const listener of [...this.listeners]) {
-      listener();
+      try {
+        listener();
+      } catch {
+        // State observers cannot interrupt dispatch or settlement.
+      }
     }
   }
 
@@ -207,7 +226,6 @@ export class SessionRecoveryController {
 
   /** The journal's own view of a page load that is shown again. Checks the store and recovers what is in flight. */
   resume(): number {
-    this.journal.verify();
     const count = this.journal.recoverInFlight("TAB_RESUMED");
     this.counters.recoveredUnknown += count;
     this.notify();
@@ -221,36 +239,13 @@ export class SessionRecoveryController {
     return status;
   }
 
-  /** Why a write on this target cannot go out now, or null. This is the single gate `run` uses. */
+  /** Why a new write on this target cannot begin, or null. */
   gateFor(target: string): SessionFence | null {
     if (!this.sender.bound) {
       return { reason: "not-bound" };
     }
-    const status = this.journal.status();
-    if (status.kind === "evidence-lost") {
-      return { reason: "evidence-lost", cause: status.cause };
-    }
-    if (status.kind === "unavailable") {
-      return { reason: "unavailable", cause: status.cause };
-    }
-    const scope = this.sender.scopeOf(target);
-    if (scope !== null) {
-      const block = this.journal.scopeBlock(scope);
-      if (block !== null && block.reason === "unresolved") {
-        return {
-          reason: "unresolved",
-          intentRef: block.record.intentRef,
-          scope,
-          code: block.record.code,
-          recovered: block.recovered,
-          earlierLoad: block.earlierLoad,
-          inFlight: block.record.outcome === "IN_FLIGHT",
-        };
-      }
-      if (block !== null) {
-        return block;
-      }
-    }
+    const block = this.journal.scopeBlock(this.sender.scopeOf(target));
+    if (block !== null) return scopeFence(block);
     const identity = this.sender.gate(target, "gate-preview");
     return identity === null ? null : { reason: "underlying", identity };
   }
@@ -264,29 +259,21 @@ export class SessionRecoveryController {
     this.journal.verify();
     const fence = this.gateFor(target);
     if (fence !== null) {
-      this.counters.fenced += 1;
-      this.notify();
-      return { kind: "FENCED", fence };
+      return this.fenced(fence);
     }
     const scope = this.sender.scopeOf(target);
     if (scope === null) {
       return this.notSent("unknown-target", `Target ${target} is not in the last read.`);
     }
     const sender = this.sender;
+    const contextKey = this.contextKey;
     const intentRef = `intent-${this.journal.nextSeq()}`;
-    const begun = this.journal.begin({ intentRef, scope, contextTag: contextTagOf(this.contextKey) });
+    const begun = this.journal.begin({ intentRef, scope, contextTag: contextTagOf(contextKey) });
     if (!begun.ok) {
       switch (begun.reason) {
         case "EVIDENCE_LOST":
-        case "UNAVAILABLE": {
-          const status = this.journal.status();
-          this.counters.fenced += 1;
-          this.notify();
-          return {
-            kind: "FENCED",
-            fence: status.kind === "evidence-lost" ? { reason: "evidence-lost", cause: status.cause } : { reason: "unavailable", cause: status.kind === "unavailable" ? status.cause : "NO_STORE" },
-          };
-        }
+        case "UNAVAILABLE":
+          return this.fenced(scopeFence(this.journal.scopeBlock(null) ?? { reason: "unavailable", cause: "NO_STORE" }));
         case "COUNTER_EXHAUSTED":
           return this.notSent("counter-exhausted", "COUNTER_EXHAUSTED");
         case "JOURNAL_FULL":
@@ -303,15 +290,34 @@ export class SessionRecoveryController {
         }
       }
     }
-    this.counters.sent += 1;
     this.notify();
+    // A synchronous subscriber can resume the tab or change storage after begin.
+    this.journal.verify();
+    const block = this.journal.scopeBlock(scope);
+    if (block !== null && (block.reason !== "unresolved" || block.record.outcome !== "IN_FLIGHT" ||
+        sessionIntentKey(block.record) !== sessionIntentKey(begun.record))) {
+      return this.fenced(scopeFence(block));
+    }
+    if (block === null || this.sender !== sender || this.contextKey !== contextKey || !sender.bound) {
+      return this.notSent("not-applied", "The intent lost its dispatch scope.");
+    }
+
+    this.counters.sent += 1;
     let answer: SessionSendResult;
     try {
-      answer = await sender.send(target, intentRef);
+      const pending = sender.send(target, intentRef);
+      this.notify();
+      answer = await pending;
     } catch (error) {
       answer = { kind: "unknown", code: "SEND_FAILED", detail: error instanceof Error ? error.message : "The write failed after it was sent." };
     }
     return this.settle(begun.record, answer);
+  }
+
+  private fenced(fence: SessionFence): SessionRunResult {
+    this.counters.fenced += 1;
+    this.notify();
+    return { kind: "FENCED", fence };
   }
 
   private notSent(reason: SessionNotSentReason, detail: string): SessionRunResult {
@@ -344,7 +350,8 @@ export class SessionRecoveryController {
       this.journal.markUnknown(intentRef, SESSION_SETTLE_FAILED_CODE);
     }
     this.observations.push({ intentRef, observed, code: answer.code });
-    const stored = this.journal.records().find((item) => item.intentRef === intentRef);
+    const key = sessionIntentKey(begun);
+    const stored = this.journal.records().find((item) => item.outcome === "UNKNOWN" && sessionIntentKey(item) === key);
     const record: SessionRecord = stored ?? { ...begun, outcome: "UNKNOWN", code: SESSION_SETTLE_FAILED_CODE };
     this.notify();
     return { kind: "UNKNOWN", record, observed };
