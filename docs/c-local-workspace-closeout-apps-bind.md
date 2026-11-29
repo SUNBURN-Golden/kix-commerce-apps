@@ -133,13 +133,15 @@ These ids live in the non-executable pending catalogue. `connected` is false. Th
 
 ## Consumed producer
 
-One producer change is consumed and is no longer a pending row. The machine-readable record is `CONSUMED_PRODUCERS` in `apps/web/src/handoff/packet.ts`, derived from `KIX_SDK_0_PIN`.
+The handoff keeps the original `consume-p-sdk-0` BOOTSTRAP evidence in `CONSUMED_PRODUCERS` in `apps/web/src/handoff/packet.ts`. `HANDOFF_PINS` reports the active SDK pin, `read-model-reference-1`, with grant `none`.
 
 | Id | Catalogue | Merged as | Grants |
 | --- | --- | --- | --- |
 | `consume-p-sdk-0` | program | PR #86 | catalogue-schema-binding only |
 
-The p-sdk-0 BOOTSTRAP tuple is vendored under `packages/protocol-adapter/vendor/kix-sdk-0` and pin-checked at adapter load time. Its manifest, catalogue, profile, and vector digests are on `HANDOFF_PINS` and in the README protocol pin section. The SDK tuple was consumed; the catalogue, the gate, and the five pins (both OpenAPI pins, `PINNED_ACTIONS`, the CI `KIX_PROTOCOL_GATE_SHA`, `protocolMergeSha`) did not move. `connected` stays false: BOOTSTRAP grants catalogue-schema binding only. It is not semantic conformance, not a live HTTP server, and not production qualification.
+The historical BOOTSTRAP record keeps its own manifest, catalogue, profile and producer commit. The active tuple and its digests are in the [README protocol pin section](../README.md#protocol-pin).
+
+The handoff shows both fixture journeys. `commerce-fixture-8ba7f6c-1` qualifies 28 writes on Node loopback. Booking reads are `NOT_BOUND`. The separate `commerce-resale-read-transport-1` profile qualifies six Node loopback resale reads as `FIXTURE_ONLY`. The seven product reads remain `NOT_BOUND`. See [resale read pin evidence](kix-pin-621f2e2-resale-read-apps-bind.md).
 
 ## Role journeys
 

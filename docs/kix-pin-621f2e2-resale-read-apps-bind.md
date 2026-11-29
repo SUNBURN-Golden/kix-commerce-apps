@@ -86,6 +86,19 @@ Node 22.23.5 and Python 3.12.15 match the CI runtime majors. The final root and 
 
 The first bundle check was 811,063 gzip bytes and exposed a browser import of Node verification data. The browser boundary now resolves that import to the display module. Early verification runs also surfaced stale assertions for the old pin, test-worker timeouts, and five lint errors. The completed runs above include their corrections. A standalone strict emit on the producer SDK reported TS2322 in its vendored `jsonschema.ts`. The declaration comparison uses emission without type-checking that producer file. The application typecheck covers the consumer declarations. The initial visual run used the installed Chrome 156. The completed comparison used the baseline profile’s Chrome for Testing version. Later attempts isolated the expected snapshot changes and host timeouts before the full comparison passed. The browser journey replay passed after updating the fault-build import and the reload expectation for the new recovery control.
 
+### Merge worktree verification
+
+The resolution combines branch `4f052bb49ceb3e14ad5a94934c69cbaf86ca104e` with main `7a459b7a3f5b0ebd0fabdaef1dacbd26912e183a`. The adapter records the write trace for resale recovery and qualifies later fixture writes using its own verified receipts. The handoff retains the PR #86 BOOTSTRAP record and shows the active catalogue, write profile and resale read profile. The visual manifest pairs each identity and session snapshot with the hash of its PNG.
+
+| Check | Result |
+| --- | --- |
+| Typecheck | Adapter, web and browser test workspaces passed. |
+| Stub tests | 3,259 adapter, 1,784 web, 6 cold-shell and 280 browser journey tests passed. The adapter skipped 98 cases requiring the pinned checkout. |
+| Reviewed loopback gate | All 3,357 adapter tests passed with `KIX_REQUIRE_GATE=1` and two workers. The verifier passed in the pinned producer checkout and the staged vendored layout with manifest digest `a3fe9d4a96ee4d27881423f88de104aa77e44000c14890e75662e76f7d205bbe`. |
+| Provenance | All 42 PIN_FACTS hashes matched the pinned checkout and the vendored copies. The locked binding file matched main byte for byte. |
+| Web build and visual comparison | 750,250 total gzip bytes against the 802,884-byte cap. All 108 screenshots matched their baselines. |
+| Supplemental accessibility run | 448 of 451 passed on system Chrome. The run diagnostics associated all three timeouts with a host event that included a roughly 22-minute wall-clock jump. All three cases passed on the previous run. |
+
 ## Vendored file checksums
 
 Paths are relative to `packages/protocol-adapter/vendor/`. The 42 `PIN_FACTS` entries match the pinned checkout and the vendored copies. The remaining producer bytes match the same checkout. The declaration projections and consumer provenance ledgers are marked Commerce-derived.

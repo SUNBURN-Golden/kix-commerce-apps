@@ -1,5 +1,5 @@
 import type { ResaleRecoveryAttempts as NodeAttempts } from "./resale-read-transport.node.js";
-import type { CommerceJourneyCall } from "./commerce-journey-command.js";
+import type { CommerceJourneyCall, JourneyProof } from "./commerce-journey-command.js";
 import type { FixtureResaleRead, ResaleReadRequest, ResaleReadResult } from "./resale-market-reads.js";
 import { ProtocolError } from "./types.js";
 
@@ -15,7 +15,7 @@ export function isHttpLocalCallAction(_action: string): boolean {
   return false;
 }
 
-export function qualifiedFixtureCommand(_input: CommerceJourneyCall): never {
+export function qualifiedFixtureCommand(_input: CommerceJourneyCall, _evidence: WeakMap<CommerceJourneyCall, JourneyProof>): never {
   throw new ProtocolError("Fixture HTTP writes require Node loopback.", "NOT_BOUND");
 }
 
