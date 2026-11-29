@@ -3,12 +3,14 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { commandFor } from "../src/commerce-journey-command.js";
+import { FSM_BASE_KEYS } from "../src/commerce-journey-fixture.js";
 import { HttpProtocolAdapter, echoIntegrationGateHeaders } from "../src/http-adapter.js";
 import { StubProtocolAdapter } from "../src/stub-adapter.js";
 import { dispatchResaleRead as browserRead } from "../src/adapter-transport.browser.js";
 import { PRODUCT_RESALE_READS, type ResaleReadRequest } from "../src/resale-market-reads.js";
 import { RESALE_READ_PATHS } from "../src/resale-read-paths.js";
-import { verifyResaleReadGrant } from "../src/resale-read-transport.node.js";
+import { ResaleRecoveryAttempts, verifyResaleReadGrant } from "../src/resale-read-transport.node.js";
 import { fixtureJourney, through } from "./support/resale-journey.js";
 
 const base = "http://127.0.0.1:8765";
@@ -40,6 +42,49 @@ describe("resale read qualification and exchange", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("refuses unpaired Unicode surrogates before sending the read", async () => {
+    const send = vi.fn<typeof fetch>();
+    const adapter = new HttpProtocolAdapter(base, send);
+    for (const request of [
+      { ...list, input: { actor: "\uD800" } },
+      { ...list, input: { actor: "viewer", cursor: "x".repeat(53) + "\uDFFF" } },
+      { query: "get_operation_recovery", input: { ...recovery, request_cut: true, subject: { ...recovery.subject, id: "\uD800" } } },
+    ] as const) {
+      await expect(adapter.readResale(request)).rejects.toMatchObject({ code: "READ_REQUEST_INVALID", requestId: undefined });
+    }
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("retains first-acceptance evidence across identical dispatches and refuses conflicting identities", () => {
+    const step = "resale-clock";
+    const command = commandFor({ step, operationId: "op-clock", idempotencyKey: "key-clock", links: {} });
+    const input = {
+      actor: command.actor, operation_id: command.operationId, request_cut: true,
+      subject: { action: command.action, field: "subject_id", id: "clock" },
+    } as const;
+    const receipt = {
+      ...Object.fromEntries(FSM_BASE_KEYS.resale.map(key => [key, false])),
+      applied: "set_clock", external_marketplace: "UNSUPPORTED", external_payment: "UNSUPPORTED",
+      lifecycle_authority: "IN_MEMORY_FSM", logical_time_ms: 1_000_000, provenance: "MOCK_GATE_ONLY",
+    };
+    const attempts = new ResaleRecoveryAttempts();
+    const first = attempts.begin(step, command);
+    first.dispatch("first-trace");
+    const replay = commandFor({ step, operationId: "op-clock", idempotencyKey: "key-clock", links: {} });
+    attempts.begin(step, replay).dispatch("replay-trace");
+
+    expect(attempts.matches(input, receipt)).toBe(true);
+    first.confirmed(receipt);
+    expect(attempts.matches(input, receipt)).toBe(true);
+    expect(attempts.matches(input, { ...receipt, duplicate: true })).toBe(false);
+
+    const conflict = commandFor({ step, operationId: "op-clock", idempotencyKey: "key-changed", links: {} });
+    attempts.begin(step, conflict).dispatch("conflict-trace");
+    expect(attempts.matches(input, receipt)).toBe(false);
+    const { operation_id: _operationId, ...traceInput } = input;
+    expect(attempts.matches({ ...traceInput, trace_id: "first-trace" }, receipt)).toBe(true);
+  });
+
   it("rejects unlisted routes, malformed selectors and a non-loopback origin before sending", async () => {
     const send = vi.fn<typeof fetch>();
     const adapter = new HttpProtocolAdapter(base, send);
@@ -47,6 +92,7 @@ describe("resale read qualification and exchange", () => {
       { query: "/x-kix-contract-only/local-call", input: { actor: "viewer" } },
       { query: "get_show", input: { actor: "viewer" } }, { query: "__proto__", input: { actor: "viewer" } },
       { ...list, input: { actor: "viewer", limit: 101 } }, { ...list, input: { actor: " viewer" } },
+      { ...list, input: { actor: "\u0085viewer" } }, { ...list, input: { actor: "viewer\u001c" } },
       { ...list, input: { actor: "viewer", productId: "demo-001" } }, { query: "get_listing", input: { actor: "viewer" } },
       ...[
         recovery, { ...recovery, request_cut: false }, { ...recovery, request_cut: true, through: watermark },

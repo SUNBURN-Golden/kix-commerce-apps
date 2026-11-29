@@ -120,8 +120,9 @@ function matches(value: unknown, schema: Schema, components: Record<string, Sche
     });
   }
   if (typeof value === "string") {
+    // In Unicode mode this range matches only unpaired surrogates.
     const length = [...value].length;
-    return length >= (schema.minLength ?? 0) && length <= (schema.maxLength ?? Infinity) &&
+    return !/[\uD800-\uDFFF]/u.test(value) && length >= (schema.minLength ?? 0) && length <= (schema.maxLength ?? Infinity) &&
       (schema.pattern === undefined || new RegExp(schema.pattern, "u").test(value));
   }
   if (typeof value === "number") return value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
@@ -134,6 +135,14 @@ function matches(value: unknown, schema: Schema, components: Record<string, Sche
 
 function invalidResponse(trace: { requestId: string; correlationId: string }): never {
   throw new ProtocolError("Integration gate returned an invalid or miscorrelated resale read.", "GATE_STATUS", trace);
+}
+
+function hasSurroundingWhitespace(id: string): boolean {
+  const first = id.charCodeAt(0);
+  const last = id.charCodeAt(id.length - 1);
+  // The producer's str.strip() also treats the four C0 separators as whitespace.
+  return /^\p{White_Space}|\p{White_Space}$/u.test(id) ||
+    (first >= 0x1c && first <= 0x1f) || (last >= 0x1c && last <= 0x1f);
 }
 
 type Recovery = ResaleReadInputs["get_operation_recovery"];
@@ -171,13 +180,18 @@ export class ResaleRecoveryAttempts {
       input.operation_id !== undefined ? command.operationId === input.operation_id : trace === input.trace_id);
     const [attempt] = candidates;
     if (attempt === undefined) return true;
-    if (candidates.length > 1) return false;
-    const { step, command, receiptDigest } = attempt;
+    const { step, command } = attempt;
     if (command.actor !== input.actor || command.action !== input.subject.action ||
         command.body[input.subject.field] !== input.subject.id) return false;
     try {
+      // The gate retains first acceptance for an identity repeated with the same wire body.
+      const identity = (write: QualifiedCommand) =>
+        canonicalStringify([write.operationId, write.actor, write.action, write.body]);
+      const firstIdentity = identity(command);
+      if (candidates.slice(1).some(candidate => identity(candidate.command) !== firstIdentity)) return false;
       verifyFsmReceipt(receipt, step, command.action, command.body, command.expectation);
-      return receiptDigest === undefined || sha256Hex(canonicalStringify(receipt)) === receiptDigest;
+      const digest = sha256Hex(canonicalStringify(receipt));
+      return candidates.every(({ receiptDigest }) => receiptDigest === undefined || receiptDigest === digest);
     } catch {
       return false;
     }
@@ -272,7 +286,7 @@ export async function dispatchResaleRead<Q extends FixtureResaleRead>(
       Partial<ResaleReadInputs["get_listing"] & ResaleReadInputs["get_presentation"]> &
       Partial<ResaleReadInputs["get_operation_recovery"]>;
     if ([actor, listing_id, right_id, holder_role, operation_id, trace_id, ...Object.values(subject ?? {})]
-      .some(id => id !== undefined && id.trim() !== id)) throw new Error("identifier");
+      .some(id => id !== undefined && hasSurroundingWhitespace(id))) throw new Error("identifier");
   } catch {
     throw new ProtocolError("Resale read input differs from the published request schema.", "READ_REQUEST_INVALID");
   }

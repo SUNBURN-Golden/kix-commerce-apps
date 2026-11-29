@@ -36,8 +36,8 @@
       "default": "./src/adapter-transport.node.ts"
     },
     "#kix-composer-preflight": {
-      "browser": "./src/composer-preflight.browser.ts",
-      "default": "./src/composer-preflight.node.ts"
+      "browser": "./src/local-call-envelope.ts",
+      "default": "./src/local-call.ts"
     },
     "#kix-contract-pin": {
       "browser": "./src/pin-display.ts",

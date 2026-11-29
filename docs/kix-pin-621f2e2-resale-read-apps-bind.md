@@ -14,7 +14,7 @@ Protocol PR #500 merged at tree `7911b62621736f3b1b941a267942214b3160e6f8`. The 
 | Qualified fixture writes | `commerce-fixture-8ba7f6c-1` | Historical archived inputs. The original 28 qualified writes retain their actions, schemas, bodies and allowed predecessors. |
 | Historical SDK introduction | `bootstrap-2` | Historical archived inputs and 84-command catalogue. Catalogue-schema binding only. |
 
-The fixture catalogue is version 3. Discovery and handoff carry the verified catalogue, manifest and vector digests. SDK and OpenAPI bytes, qualification and read dispatch live in Node modules. Browser screens share fixture display metadata and a stub read port. Integration HTTP screens report the read as unavailable. The locked desk binding file is byte-identical to main.
+The fixture catalogue is version 3. Discovery and handoff carry the verified catalogue, manifest and vector digests. The browser uses the generated SDK schemas to validate composer inputs and a stub read port to display fixture data. Raw pin loading, compatibility verification, qualification and read dispatch run on Node. Integration HTTP screens report fixture reads as unavailable. The locked desk binding file is byte-identical to main.
 
 ## Bound reads (FIXTURE_ONLY)
 
@@ -29,7 +29,7 @@ Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fi
 | Active settlement | `/x-kix-contract-only/read/get_settlement` | `listing_id`, optional `minimum_watermark` | Authorized binding view. A null binding yields `404 NOT_FOUND`. The qualified `listing-A` binding yields `settle-resale`. |
 | Uncertain operation | `/x-kix-contract-only/read/get_operation_recovery` | `operation_id` or `trace_id`, `subject` with `action`, `field`, `id`, then `request_cut: true` or `through` | `CUT_AVAILABLE`, `ACCEPTED`, `UNKNOWN`, or HTTP 503 `CORE_BUSY`. Retry authority is zero. |
 
-A recovery read uses the original actor, operation ID or write trace, and subject. The caller can explicitly request a source cut and then read through that exact cut. A correlated `ACCEPTED` carries the first receipt as fixture evidence. The journey keeps its write fence and existing facts. Listed, payment observed, accepted/transferred, and settled remain separately observed facts. The SDK catalogue also contains local-call point queries. They retain their own envelopes and view types.
+A recovery read uses the original actor, operation ID or write trace, and subject. The caller can explicitly request a source cut and then read through that exact cut. A correlated `ACCEPTED` carries the first receipt as fixture evidence. Identical dispatches preserve recovery for the original operation ID. Conflicting dispatch identities fail local correlation when both are known. The journey keeps its write fence and existing facts. Listed, payment observed, accepted/transferred, and settled remain separately observed facts. The SDK catalogue also contains local-call point queries. They retain their own envelopes and view types.
 
 ## Still NOT_BOUND
 
@@ -59,7 +59,9 @@ From the Commerce root, Node 24 runs the same verifier against staged vendored b
 KIX_REQUIRE_GATE=1 KIX_PROTOCOL_ROOT=/workspace/commerce-run/integration/kix-protocol-621f2e2 npm test -w @kix/protocol-adapter -- test/verify-fixture-compat.test.ts
 ```
 
-Hosted exact-head CI is pending supervisor publication. The two required success records are **Typecheck, build, and test (stub)** and **Adapter tests against the reviewed gate**. The latter checks out the merge above with `KIX_REQUIRE_GATE=1`.
+GitHub Actions run 46262574646 completed successfully at PR #150 head `bb8bc2a73d58094d8891a75d51893bd22e639bdf`. Both required jobs ran to completion. The reviewed-gate job checked out the Protocol merge above and ran the adapter tests with `KIX_REQUIRE_GATE=1`. [Typecheck, build, and test (stub)](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46262574646/job/141345351123) · [Adapter tests against the reviewed gate](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46262574646/job/141345378428)
+
+The fix-round worktree requires a fresh hosted run after publication.
 
 ### Local command results
 
@@ -98,6 +100,20 @@ The resolution combines branch `4f052bb49ceb3e14ad5a94934c69cbaf86ca104e` with m
 | Provenance | All 42 PIN_FACTS hashes matched the pinned checkout and the vendored copies. The locked binding file matched main byte for byte. |
 | Web build and visual comparison | 750,250 total gzip bytes against the 802,884-byte cap. All 108 screenshots matched their baselines. |
 | Supplemental accessibility run | 448 of 451 passed on system Chrome. The run diagnostics associated all three timeouts with a host event that included a roughly 22-minute wall-clock jump. All three cases passed on the previous run. |
+
+### Review round 1
+
+Browser composers again validate full command bodies with the pinned SDK. The Node adapter rejects unpaired Unicode surrogates and applies the producer's identifier whitespace rule before sending a read. Recovery preserves the first receipt for identical write identities and rejects evidence when recorded dispatches bind the selector to different writes.
+
+| Check | Result |
+| --- | --- |
+| Typecheck, build, lint and import-cycle check | Passed on Node 22.23.5, including the browser test workspace typecheck. |
+| Stub with `KIX_REQUIRE_GATE=0` | 3,260 adapter, 1,784 web and 6 cold-shell tests passed. The stub adapter run skipped 99 gate or Node 24 verifier cases. |
+| Reviewed loopback with `KIX_REQUIRE_GATE=1` | All 3,359 adapter tests passed on Node 24.22.1 and Python 3.12.15, including all six live routes, the two verifier layouts, and the 28-write boundary. |
+| Browser journeys | All 14 focused cases passed, including the organizer quota regression and each case that timed out in the full runs. The full local suites had timeouts. Both Chromium headless-shell failures coincided with recorded host clock jumps of about 20 and 22 minutes. |
+| Web gzip budget | 755,138 total gzip bytes against the 802,884-byte cap. The browser bundle boundary tests passed. |
+| Pin comparison | All 208 vendored checksums matched the table below. All 42 PIN_FACTS entries matched both the vendored files and the producer checkout. The locked binding file matched main byte for byte. |
+| PR body | The draft includes both SHA statements, both binding tables and the full checksum inventory. [PR body draft](kix-pin-621f2e2-resale-read-pr-body.md) |
 
 ## Vendored file checksums
 
@@ -324,6 +340,7 @@ Paths are relative to `packages/protocol-adapter/vendor/`. The 42 `PIN_FACTS` en
 - `apps/e2e/shell-fixtures/read-port-fault.ts`
 - `apps/e2e/shell-fixtures/resale-market.ts`
 - `apps/e2e/src/build.ts`
+- `apps/e2e/tests/journeys/organizer.e2e.test.ts`
 - `apps/e2e/tests/journeys/resale-market.e2e.test.ts`
 - `apps/e2e/visual-baselines/linux-d29b2e9b/diagnostics.desktop.en.light.png`
 - `apps/e2e/visual-baselines/linux-d29b2e9b/diagnostics.phone.ko.light.png`
@@ -359,14 +376,13 @@ Paths are relative to `packages/protocol-adapter/vendor/`. The 42 `PIN_FACTS` en
 - `docs/c-local-evidence-matrix-stub-apps-bind.md`
 - `docs/c-sdk0-mock-scenario-kit-stub-apps-bind.md`
 - `docs/kix-pin-621f2e2-resale-read-apps-bind.md`
+- `docs/kix-pin-621f2e2-resale-read-pr-body.md`
 - `docs/kix-resale-journey-binding-change-requests.md`
 - `packages/protocol-adapter/package.json`
 - `packages/protocol-adapter/src/adapter-transport.browser.ts`
 - `packages/protocol-adapter/src/adapter-transport.node.ts`
 - `packages/protocol-adapter/src/browser-entry.ts`
 - `packages/protocol-adapter/src/commerce-fixture-qualification.ts`
-- `packages/protocol-adapter/src/composer-preflight.browser.ts`
-- `packages/protocol-adapter/src/composer-preflight.node.ts`
 - `packages/protocol-adapter/src/composer-runtime.ts`
 - `packages/protocol-adapter/src/contract-fixtures.ts`
 - `packages/protocol-adapter/src/delegated-assistant.ts`
@@ -377,6 +393,8 @@ Paths are relative to `packages/protocol-adapter/vendor/`. The 42 `PIN_FACTS` en
 - `packages/protocol-adapter/src/index.ts`
 - `packages/protocol-adapter/src/installable-mobile.ts`
 - `packages/protocol-adapter/src/integration-gate-pin.ts`
+- `packages/protocol-adapter/src/local-call-envelope.ts`
+- `packages/protocol-adapter/src/local-call.ts`
 - `packages/protocol-adapter/src/marketing-journey.ts`
 - `packages/protocol-adapter/src/openapi-contract-pin.node.ts`
 - `packages/protocol-adapter/src/openapi-contract-pin.ts`

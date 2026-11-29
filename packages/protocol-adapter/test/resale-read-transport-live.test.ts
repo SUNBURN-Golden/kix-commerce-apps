@@ -9,7 +9,7 @@ import { journeyFor } from "./support/commerce-journey.js";
 import { assertReviewedCheckout, protocolRoot, REVIEWED_GATE_RUNS, startGate, stopGate } from "./support/reviewed-gate.js";
 import { fixtureJourney, orderedActions, through } from "./support/resale-journey.js";
 
-const list = { query: "list_open_listings", input: { actor: "viewer", limit: 1 } } as const;
+const list = { query: "list_open_listings", input: { actor: "viewer-🎫", limit: 1 } } as const;
 const subject = { action: "resale_accept_resale", field: "transfer_id", id: "transfer-1" };
 const unknown = { status: "UNKNOWN", retry_granted: false };
 
