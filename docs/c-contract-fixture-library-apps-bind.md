@@ -4,9 +4,9 @@
 
 Recorded option (b) now binds the consumed p-sdk-0 BOOTSTRAP SDK, manifest, and vector digests into fixture catalogue v2, discovery's shared synthetic-port checks, release, qualification, and handoff. See [audit-6-decision-apps-bind.md](audit-6-decision-apps-bind.md) for the owner ruling, current tuple, historical v1, consumer mapping, verification, and boundaries. Unavailable domain producer tuples retain nulls and NOT_BOUND. BOOTSTRAP remains `catalogue-schema-binding only`; this grants no qualification or release authority.
 
-The tuple table below reflects the later pin bundle and the current v2 evidence. Statements about null digests describe the original v1 delivery. [Pin bundle evidence](c-int-pin-bundle-apps-bind.md).
+The tuple table reflects the current v3 pin. The v2 tuple stays historical. Statements about null digests describe the original v1 delivery. [Pin bundle evidence](c-int-pin-bundle-apps-bind.md).
 
-This bind is Catalogue version `2` of the shared fixture library. Adapter tests and UI tests import `packages/protocol-adapter/src/contract-fixtures.ts`. A recorded pass names one case on the current pin tuple. It does not verify a different case or a different tuple. A failed live call is not replaced with a stub success. The generator copies result key names and does not compute finance or rights.
+This bind is Catalogue version `3` of the shared fixture library. Adapter tests and UI tests import `packages/protocol-adapter/src/contract-fixtures.ts`. A recorded pass names one case on the current pin tuple. It does not verify a different case or a different tuple. A failed live call is not replaced with a stub success. The generator copies result key names and does not compute finance or rights.
 
 M2 + H1 — 준태님 ruling 2026-10-08 18:26 KST, relayed by KIX Commerce.
 
@@ -18,14 +18,14 @@ No catalogue, gate, or SDK change is consumed. SDK, manifest, and vector digests
 
 | Field | Literal |
 | --- | --- |
-| Catalogue version | `2` |
-| Contract-only OpenAPI sha256 | `2248ff67aa0f43cb98bdd492f63b36fce64c53def6a403a97a7987a128b2d2dc` |
-| Integration-gate OpenAPI sha256 | `d05beb48c234b924af086b886ce9bb524dc34407ad2e4a57f1e8af84255820f6` |
-| `protocolMergeSha` / CI `KIX_PROTOCOL_GATE_SHA` | `4472b0fb64d377d97fd2993673a4485459986606` |
+| Catalogue version | `3` |
+| Contract-only OpenAPI sha256 | `768aabd8e756d789a20d7b2fb65c20076017eadc8e8dfafe0b9d13ef7ae7f77d` |
+| Integration-gate OpenAPI sha256 | `47bd95d249019adfe6cd04ccb52fd751e3279e5fa0fff658f1b8fd1bb66e3dbc` |
+| `protocolMergeSha` / CI `KIX_PROTOCOL_GATE_SHA` | `621f2e262ebb309e9c5534711a207007e3274aee` |
 | Domain | `kix:fixture:lifecycle:0.3` |
-| `PINNED_ACTIONS` | the 84 names copied in `FIXTURE_PINNED_ACTIONS_LITERAL_V2`; the historical v1 tuple keeps the 40-name literal |
-| SDK digest | `3162d47c51ffad755f80086850bbcbb7ae4a846c4df47ffa57b0e44f9eced0b5` |
-| Manifest digest | `eec1750532d319ea06d8ae61bafa77316067088a84a9b70d20a1f6966dfba1e0` |
+| `PINNED_ACTIONS` | 94 names. Historical v1 and v2 keep 40 and 84 names, respectively |
+| SDK digest | `65cef827fa82b137e46b66f4302f2673f512ec26484910cf5de9d9f65f387b9a` |
+| Manifest digest | `3b4b8dafb0c9339f4a4e82866b1fb79d55fa61d4e73b0f9923a0e13aef6b2da8` |
 | Vector digest | `canonical-encoding:3446c13847bb153df06c1d5d3b7f09cd3b1648ac10bb0cc76d7b65c7014e99c2 mixed-input:9e2441ddefc22a2f8c7be230436620908b735b128b9445b7a5a916e4d86a2e19` |
 
 ## Classes

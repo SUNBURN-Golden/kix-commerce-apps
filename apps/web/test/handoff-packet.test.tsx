@@ -236,9 +236,9 @@ describe("local handoff packet", () => {
     expect(consumed.manifestSha256).toBe(KIX_SDK_0_PIN.manifestSha256);
     expect(consumed.catalogueSha256).toBe(KIX_SDK_0_PIN.catalogueSha256);
     expect(consumed.profileSha256).toBe(KIX_SDK_0_PIN.profileSha256);
-    expect(consumed.profileKind).toBe("BOOTSTRAP");
+    expect(consumed.profileKind).toBe("SEMANTIC_CONFORMANCE");
     expect(consumed.profileRevision).toBe(KIX_SDK_0_PIN.profileRevision);
-    expect(consumed.grants).toBe("catalogue-schema-binding only");
+    expect(consumed.grants).toBe("none");
     expect(consumed.connected).toBe(false);
     expect(consumed.implementedHere).toBe(true);
     for (const flag of ["semanticConformance", "liveHttpServer", "productionEndpoint", "protocolTruth", "productionConformance"] as const) {
@@ -353,11 +353,11 @@ describe("local handoff packet", () => {
     expect(ready).toContain("bind-admission-fsm");
     expect(ready).toContain("not complete");
     expect(ready).not.toContain("SDK digest is null");
-    expect(ready).toContain("Consumed producer consume-p-sdk-0 (PR #86");
+    expect(ready).toContain("SDK consumption consume-p-sdk-0 (introduced in PR #86");
     expect(ready).toContain(KIX_SDK_0_PIN.manifestSha256.slice(0, 12));
     expect(ready).toContain(KIX_SDK_0_PIN.catalogueSha256.slice(0, 12));
-    expect(ready).toContain("catalogue-schema-binding only");
-    expect(ready).toContain("not semantic conformance");
+    expect(ready).toContain("read-model-reference-1");
+    expect(ready).toContain("grant none");
     expect(ready).not.toContain("settle_capture");
     expect(ready).not.toContain("invokeLocalCall");
     expect(ready).not.toMatch(/[$₩]|KRW|USD/);

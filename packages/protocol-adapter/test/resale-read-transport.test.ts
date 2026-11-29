@@ -1,0 +1,153 @@
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { HttpProtocolAdapter, echoIntegrationGateHeaders } from "../src/http-adapter.js";
+import { StubProtocolAdapter } from "../src/stub-adapter.js";
+import { dispatchResaleRead as browserRead } from "../src/adapter-transport.browser.js";
+import { PRODUCT_RESALE_READS, type ResaleReadRequest } from "../src/resale-market-reads.js";
+import { RESALE_READ_PATHS } from "../src/resale-read-paths.js";
+import { verifyResaleReadGrant } from "../src/resale-read-transport.node.js";
+import { fixtureJourney, through } from "./support/resale-journey.js";
+
+const base = "http://127.0.0.1:8765";
+const list = { query: "list_open_listings", input: { actor: "viewer" } } as const;
+const recovery = { actor: "actor", operation_id: "op", subject: { action: "resale_accept_resale", field: "transfer_id", id: "transfer-1" } };
+const watermark = { source: "resale", generation: "a".repeat(32), logical_time_ms: 1000000, journal_entries: 1, token: "1".repeat(64) };
+const observation = {
+  read_schema_version: "0.1", fixture_mode: "REFERENCE_IN_MEMORY",
+  query_digest: createHash("sha256").update('{"input":{"actor":"viewer"},"query":"list_open_listings"}').digest("hex"),
+  accepted_through: watermark, body: { entries: [], next_cursor: null, truncated: false },
+};
+
+describe("resale read qualification and exchange", () => {
+  it("admits exactly six fixture POST routes and refuses each product read in both adapters", async () => {
+    expect(Object.values(RESALE_READ_PATHS).sort()).toEqual([
+      "/x-kix-contract-only/read/list_open_listings", "/x-kix-contract-only/read/get_listing",
+      "/x-kix-contract-only/read/get_right", "/x-kix-contract-only/read/get_presentation",
+      "/x-kix-contract-only/read/get_settlement", "/x-kix-contract-only/read/get_operation_recovery",
+    ].sort());
+    const send = vi.fn<typeof fetch>();
+    for (const adapter of [new HttpProtocolAdapter(base, send), new StubProtocolAdapter()]) {
+      for (const query of PRODUCT_RESALE_READS) {
+        await expect(adapter.readResale({ query })).resolves.toEqual({
+          kind: "NOT_BOUND", query, reason: "Product and Protocol decisions are pending.",
+        });
+      }
+    }
+    expect(PRODUCT_RESALE_READS).toHaveLength(7);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("rejects unlisted routes, malformed selectors and a non-loopback origin before sending", async () => {
+    const send = vi.fn<typeof fetch>();
+    const adapter = new HttpProtocolAdapter(base, send);
+    for (const request of [
+      { query: "/x-kix-contract-only/local-call", input: { actor: "viewer" } },
+      { query: "get_show", input: { actor: "viewer" } }, { query: "__proto__", input: { actor: "viewer" } },
+      { ...list, input: { actor: "viewer", limit: 101 } }, { ...list, input: { actor: " viewer" } },
+      { ...list, input: { actor: "viewer", productId: "demo-001" } }, { query: "get_listing", input: { actor: "viewer" } },
+      ...[
+        recovery, { ...recovery, request_cut: false }, { ...recovery, request_cut: true, through: watermark },
+        { ...recovery, trace_id: "trace", request_cut: true }, { ...recovery, request_cut: true, subject: { ...recovery.subject, other: 1 } },
+      ].map(input => ({ query: "get_operation_recovery", input })),
+    ]) {
+      await expect(adapter.readResale(request as ResaleReadRequest)).rejects.toMatchObject({
+        code: /^(NOT_BOUND|READ_REQUEST_INVALID)$/, requestId: undefined,
+      });
+    }
+    for (const host of ["localhost", "127.0.0.2", "example.org", "[::1]"]) {
+      expect(() => new HttpProtocolAdapter(`http://${host}:8765`, send)).toThrow();
+    }
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("selects the exact grant and rejects wrong kind, revision, digest, and mixed manifest inputs", () => {
+    const read = (file: string) => readFileSync(new URL(`../vendor/kix-sdk-0/compat/${file}`, import.meta.url), "utf8");
+    const manifest = read("manifests/manifest.commerce-resale-read-transport-1.json");
+    const profile = read("profiles/commerce-resale-read-transport-1.profile.json");
+    expect(() => verifyResaleReadGrant()).not.toThrow();
+    for (const value of [
+      manifest.replace("SEMANTIC_CONFORMANCE", "BOOTSTRAP"),
+      manifest.replace("commerce-resale-read-transport-1", "other-revision"),
+      read("manifests/manifest.read-model-reference-1.json"),
+    ]) expect(() => verifyResaleReadGrant(value)).toThrow(/qualification/);
+    expect(() => verifyResaleReadGrant(manifest, "0".repeat(64) + "\n")).toThrow(/qualification/);
+    expect(() => verifyResaleReadGrant(manifest, undefined, profile.replace("local fixture resale reads only", "none"))).toThrow(/qualification/);
+  });
+
+  it("sends the validated request once without retry headers and rejects mismatched response shapes and digests", async () => {
+    const send = vi.fn<typeof fetch>((_url, init) => Promise.resolve(Response.json(observation, { headers: echoIntegrationGateHeaders(init) })));
+    const adapter = new HttpProtocolAdapter(base, send);
+    await expect(adapter.readResale(list)).resolves.toMatchObject({ kind: "FIXTURE_ONLY", observation });
+    const [url, init] = send.mock.calls[0]!;
+    expect(url).toBe(`${base}${RESALE_READ_PATHS.list_open_listings}`);
+    expect(init).toMatchObject({ method: "POST", redirect: "manual", body: '{"actor":"viewer"}' });
+    expect(new Headers(init?.headers).has("Idempotency-Key")).toBe(false);
+    expect(send).toHaveBeenCalledOnce();
+    for (const body of [
+      { ...observation, query_digest: "0".repeat(64) },
+      { ...observation, accepted_through: { ...watermark, logical_time_ms: undefined } },
+      { ...observation, body: { ...observation.body, entries: [{ listing_id: "incomplete" }] } },
+      { ...observation, fixture_mode: "PRODUCTION" },
+    ]) {
+      send.mockClear().mockImplementationOnce((_url, init) => Promise.resolve(Response.json(body, { headers: echoIntegrationGateHeaders(init) })));
+      await expect(adapter.readResale(list)).rejects.toMatchObject({ code: "GATE_STATUS" });
+      expect(send).toHaveBeenCalledOnce();
+    }
+    send.mockClear().mockRejectedValueOnce(new Error("transport lost"));
+    await expect(adapter.readResale(list)).rejects.toMatchObject({ code: "GATE_UNAVAILABLE" });
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("refuses one redirect response and makes zero requests to its target", async () => {
+    const received: string[] = [];
+    const server = createServer((request, response) => {
+      received.push(request.url ?? "");
+      request.resume();
+      response.writeHead(307, { location: "/redirect-target" }).end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected a loopback port");
+      const adapter = new HttpProtocolAdapter(`http://127.0.0.1:${address.port}`);
+      await expect(adapter.readResale(list)).rejects.toMatchObject({ code: "GATE_TRANSPORT" });
+      expect(received).toEqual([RESALE_READ_PATHS.list_open_listings]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("returns browser unavailability before attempting an exchange", async () => {
+    const send = vi.fn();
+    await expect(browserRead(list, send)).resolves.toMatchObject({ kind: "NOT_BOUND", reason: "Fixture HTTP reads require Node loopback." });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("observes the stub sale through independent listed, paid, transfer, and unbound settlement facts", async () => {
+    const adapter = new StubProtocolAdapter();
+    const journey = fixtureJourney(adapter);
+    await through(journey, "market-list");
+    await expect(adapter.readResale(list)).resolves.toMatchObject({
+      source: "stub", observation: { body: { entries: [{ listing_id: "list-1", phase: "LISTED" }] } },
+    });
+    const listing = { query: "get_listing", input: { actor: "buyer-1", listing_id: "list-1" } } as const;
+    await expect(adapter.readResale(listing)).resolves.toMatchObject({ observation: { body: { payment_ref: null, ownership_transferred: false } } });
+    await journey.run("market-hold");
+    await journey.run("market-pay");
+    await expect(adapter.readResale(listing)).resolves.toMatchObject({
+      observation: { body: { phase: "PAYMENT_NOTED", payment_ref: "cd".repeat(32), ownership_transferred: false } },
+    });
+    await journey.run("market-accept");
+    await expect(adapter.readResale(listing)).resolves.toMatchObject({
+      observation: { body: { phase: "TRANSFERRED", settlement_id: null, settlement_gate: "UNBOUND" } },
+    });
+    await expect(adapter.readResale({ query: "get_settlement", input: listing.input })).resolves.toMatchObject({
+      kind: "REFUSED", status: 404, error: "NOT_FOUND",
+    });
+  });
+});

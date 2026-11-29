@@ -1,5 +1,5 @@
 {
-  "protocolMergeSha": "4472b0fb64d377d97fd2993673a4485459986606",
+  "protocolMergeSha": "621f2e262ebb309e9c5534711a207007e3274aee",
   "files": {
     "reference/booking_resale_admission/fixtures/admission_console_consume.txt": {
       "sha256": "b1595fd8fd5684c9baba4d8b6b47c7dd5f54b8815bdd617027d0cfe19768e401",
@@ -622,8 +622,8 @@
       "gitBlob": "7fbd79f4baa1509b0c182dd17f42ca8790f009a4"
     },
     "docs/contracts/openapi/fsm-command-contract.json": {
-      "sha256": "342e97cb37b199622d7bb436ca9164690d969b797058aaa539ff417cab01411c",
-      "gitBlob": "3771a8739b906a478b54c597df37e27d1afc5f21"
+      "sha256": "2732173bd7a4fe71cfea4201f53261aaae59b0fe5416f64fe0a4e216ecd73f5f",
+      "gitBlob": "d3eaf469e4b3c1ffda7d7ecd5b52a84524525356"
     },
     "sdk/conformance/vectors/canonical-encoding.vectors.json": {
       "sha256": "3446c13847bb153df06c1d5d3b7f09cd3b1648ac10bb0cc76d7b65c7014e99c2",
@@ -674,28 +674,28 @@
       "gitBlob": "3a95caa5c7906881a800bebf9a4d862865fdae86"
     },
     "sdk/compat/verify_compat.mjs": {
-      "sha256": "8628518c41b4110f0adf9a5d841240ae06dc6c1fa5d5c4974f00d96a718c5de6",
-      "gitBlob": "4d744a7e622f2678054b9f709a138252635309c6"
+      "sha256": "54f6edb9142f3abc0b4eb994e81bbc53e56049d20c7795e175dcad85a9876ed6",
+      "gitBlob": "6e4c27c8975f924031c60a22b19df2437e2d582b"
     },
     "sdk/conformance/vectors/commerce-fixture-tuple.vectors.json": {
       "sha256": "c9fbeee6a04da371dd054a325c9435a401b9694a1619ac9939de38f257495e22",
       "gitBlob": "0095e53801921e87c5417dd86920a625c2fede78"
     },
     "sdk/generate/generate_client.mjs": {
-      "sha256": "66f0e2010c6511d322f8dfc7e8932d27d25e154ac0b3d6083f19f97af6124bb7",
-      "gitBlob": "8b91493e3a47a4fe4438d6e8a5951ad88b9d83a3"
+      "sha256": "227fe42fd039db31a730d975abdfeb509211083464a2e91c92eca50c1e601690",
+      "gitBlob": "7fd433b6e40a949e98ffa4a3afd9c9b4ecc6fdef"
     },
     "sdk/generate/generate_manifest.mjs": {
-      "sha256": "c087b30ee22f05f6aa905fca3fcaa6cee924d780ebfc9b7eb394d8be03288769",
-      "gitBlob": "2470c57d8ad18a6298d164fea821eebdc8d7ac55"
+      "sha256": "82c33b9642e6751d716b54494ec4c792bcd0db00ef6f13d0226e70f54cab4df9",
+      "gitBlob": "c3d9221b7e7a137b8aa2a7a6cf7799592fe64bbd"
     },
     "sdk/generated/catalogue.ts": {
-      "sha256": "3162d47c51ffad755f80086850bbcbb7ae4a846c4df47ffa57b0e44f9eced0b5",
-      "gitBlob": "e0800806c603bc5f182103602281aa4b312046dd"
+      "sha256": "65cef827fa82b137e46b66f4302f2673f512ec26484910cf5de9d9f65f387b9a",
+      "gitBlob": "09adec22936f2bdc95fcceff96195190a7e330c2"
     },
     "sdk/sdk-pin.json": {
-      "sha256": "cc68ea950560506a9e8a632ac5b9e634e037d5eaad6b12885d65ea99f9ca160a",
-      "gitBlob": "6d97cdf6f9287f766450e497b0051c9bf09e119b"
+      "sha256": "c82b38e2c3f783272de60eba8401eefd8687bffd57394deaf3639a5ba7511a6a",
+      "gitBlob": "b90feb09ec26691f678c25f761d90eb1fd93465d"
     },
     "sdk/src/client.ts": {
       "sha256": "0f3650dc84bd34c74bb9a48fe9e6523c0b51665bdbcbd1313e7f94b5a3a4715e",
@@ -714,8 +714,8 @@
       "gitBlob": "913244cd849bafcc6b0fd093da7deb7b62f5839e"
     },
     "docs/status/COMMERCE_FIXTURE_TUPLE_CONFORMANCE_V1.md": {
-      "sha256": "1443f3b38e1f91202afc79ef5ca96244b3714b889c12bf4fa8e6c1687f337769",
-      "gitBlob": "66e47bd832f9cb98b0b4fb47714ab29f0cd4e576"
+      "sha256": "fdfea636d77e1a8304a9ad5b65b0737ff3b2953865b800b1b9c24cd34f3f1a3d",
+      "gitBlob": "619326e964127a9fc08f2fce4f6e3578a5384d21"
     },
     "toolchains.json": {
       "sha256": "f4a37d32d50340db6caf8a1f914b1cceb344d410d6c7a5a6299552bd9764e3b5",
@@ -724,6 +724,86 @@
     "reference/booking_resale_admission/fixtures/commerce_journey_receipts_v1.json": {
       "sha256": "6819d46a7b86e1a16bae83be90666560bb45aa66d3d6f0d5e050e03e7a952998",
       "gitBlob": "e9f34b8f35ed7f6a0867f1d2036bda521ee15eab"
+    },
+    "docs/decisions/COMMERCE_RESALE_READ_TRANSPORT.md": {
+      "sha256": "9080f1be29aabf0cdaae693fe3e9701ed9a90be60907fc565abe11627dbcb22e",
+      "gitBlob": "a9acc924c78797c4bdb19c0a4ca27117e5a1d212"
+    },
+    "docs/status/COMMERCE_RESALE_READ_TRANSPORT.md": {
+      "sha256": "8fa6184df04aad6c26020e791b0e824d0ac1ae3b403169918be79c9e9222947c",
+      "gitBlob": "b9e8a8767b9165d9334027650343a20f09dfe13e"
+    },
+    "reference/read_model/vectors/resale-read-transport.json": {
+      "sha256": "578a7b55953488c1994de9db5bab9895cd4559d6cedcaae1236b7085e0d54df3",
+      "gitBlob": "c30290e814f4ee8ac9b9054add5a255e6d8295a2"
+    },
+    "reference/v0.3-rc1/protocol_contract.json": {
+      "sha256": "ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
+      "gitBlob": "619ae21c82ca3df5661bd3831613f15fa65225ff"
+    },
+    "sdk/README.md": {
+      "sha256": "d6437c7060aa92348bb869ded873526db5ad9d20c4e4212947dad9d715c0f5a6",
+      "gitBlob": "80d044cb801e2b72bdf48814a09abeab438828cf"
+    },
+    "sdk/compat/inputs/integration-gate.read-model-reference-1.openapi.json": {
+      "sha256": "773abae8a27666e9c16467826a9bc4de3e42f8c9256ae4edc908dcfa774ffaa5",
+      "gitBlob": "69b2b027b605c71438ee26d5d6c483de600fc959"
+    },
+    "sdk/compat/manifests/manifest.commerce-resale-read-transport-1.json": {
+      "sha256": "a3fe9d4a96ee4d27881423f88de104aa77e44000c14890e75662e76f7d205bbe",
+      "gitBlob": "908dac0cf14cbe11b9c2f3cd9d444a0deaf5a42a"
+    },
+    "sdk/compat/manifests/manifest.commerce-resale-read-transport-1.json.sha256": {
+      "sha256": "bffb0c05918c9cf78f289d61fa3aa97f9ef9f4a8b8e8e903438a0437548257c8",
+      "gitBlob": "44a2ccd58a120f8e5305934ed53d01ae45cd3ccf"
+    },
+    "sdk/compat/manifests/manifest.read-model-reference-1.json": {
+      "sha256": "3b4b8dafb0c9339f4a4e82866b1fb79d55fa61d4e73b0f9923a0e13aef6b2da8",
+      "gitBlob": "6fab21fa2463eea1765b4d98cba7b01c4ef503b8"
+    },
+    "sdk/compat/manifests/manifest.read-model-reference-1.json.sha256": {
+      "sha256": "05f987a9a1351ddea9cf76d94e40c0fac580208813baabef7c6cecc31bedd3d4",
+      "gitBlob": "1fad2f6db46071eca14c33ae8d610e5fc4925cde"
+    },
+    "sdk/compat/profiles/commerce-resale-read-transport-1.profile.json": {
+      "sha256": "cef261993fa1371a74d12afb9266bc179839f9cb0eb3201b86a3846f0ceb1517",
+      "gitBlob": "10012c5b582ac0fc453008f50d20f231bd9d42a5"
+    },
+    "sdk/compat/profiles/read-model-reference-1.profile.json": {
+      "sha256": "a80f14f0a1ad12ca4c282f2ecf3f81822c567dd936ec20734e0733b3d5e82f00",
+      "gitBlob": "a9c998a8a485c1aa13eb83e9437d8f286d71babe"
+    },
+    "sdk/conformance/conformance.test.mjs": {
+      "sha256": "44688abc4d616035396b41564a8e49c5cd05ad95bc91493ecf6139190e121b98",
+      "gitBlob": "2695a1b5576e50e7b608e64c1b3e66b10bfb16e7"
+    },
+    "sdk/conformance/fixtures/bootstrap-2-inputs.json.gz": {
+      "sha256": "560dc0a602411686afe81280f7b0843a3585d8deb9ffda48ebc76e56358687db",
+      "gitBlob": "c77e54a035d83b7e22934837f295028f3e50b680"
+    },
+    "sdk/conformance/vectors/commerce-distribution-order.vectors.json": {
+      "sha256": "31fa7ace67c5e059b3263efe27e85cbe8dd05d88b732b00334a319eaaa4d6f5d",
+      "gitBlob": "1bb7161fdeb4521b7895799e7fbd2aeee5df403b"
+    },
+    "sdk/conformance/vectors/commerce-nullable-fields.vectors.json": {
+      "sha256": "0ed31800be85c9769c16497162b7b9d259861beaff21f41d756d67eb574cdc75",
+      "gitBlob": "a315cb25590a6741a20fa5034cfdd5ce27acfe24"
+    },
+    "sdk/conformance/vectors/commerce-readiness-refusals.vectors.json": {
+      "sha256": "eb7bf1b0b4bc7e774c57d5c96c6c76964a9a28fd9c411ebf7a847d0c8a777985",
+      "gitBlob": "b4422bd23d98f06a5c04d2d559c6ee391b8c1254"
+    },
+    "sdk/conformance/vectors/producer-grant-selection.vectors.json": {
+      "sha256": "28dbb37f77aa8fef26a401721028e02849b32c0544fed2077f026cb953ac2ff7",
+      "gitBlob": "50473eac7e3206011e014ec8dcba1760947db04e"
+    },
+    "sdk/generate/generate_resale_read_manifest.mjs": {
+      "sha256": "3ba551ad9faf32573fd3fa91116adfff842d895f4e266b31a9f2886d6bb6ba30",
+      "gitBlob": "a9b101444755b31c3c7b3228143a042a47240a5e"
+    },
+    "sdk/package.json": {
+      "sha256": "9a16d98e24cdf391961a517e7d7e1e79773549798746814561f41083c61207fe",
+      "gitBlob": "c416044d0fdae2073067a14fcb6fbfac5fc4268b"
     }
   }
 }

@@ -126,7 +126,7 @@ describe("platform release screen", () => {
     expect(markup).toContain(`Release state ${RELEASE_STATE}`);
     expect(markup).toContain("STUB_CANDIDATE_RECORDED");
     expect(markup).toContain("data-packet=");
-    expect(markup).toContain("fixture catalogue v2");
+    expect(markup).toContain("fixture catalogue v3");
     for (const digest of Object.values(KIX_SDK_0_CONSUMPTION_DIGESTS)) {
       expect(markup).toContain(digest);
     }

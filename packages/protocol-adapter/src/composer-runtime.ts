@@ -4,8 +4,9 @@ import { readCreateReceipt, readPrepareReceipt, readAcceptReceipt, type CreatedE
 import { COMMERCE_COMMAND_BINDINGS } from "./commerce-bindings.js";
 import { classifyThrown } from "./call-outcome.js";
 export { classifyThrown } from "./call-outcome.js";
-import { type LocalCallInput, buildLocalCallEnvelope } from "./local-call.js";
-import { PINNED_PROTOCOL_DOMAIN } from "./openapi-contract-pin.js";
+import { buildLocalCallEnvelope } from "#kix-composer-preflight";
+import type { LocalCallInput } from "./local-call.js";
+import { PINNED_PROTOCOL_DOMAIN } from "./pin-display.js";
 import { assertLocalCallReceipt } from "./payload-guards.js";
 import { isRecord } from "./record.js";
 import { ProtocolError } from "./types.js";

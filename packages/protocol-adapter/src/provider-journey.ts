@@ -6,7 +6,7 @@ import {
   checkDiscoveryReadTuple,
   type DiscoveryReadTuple,
 } from "./discovery-read.js";
-import { type PinnedAction } from "./openapi-contract-pin.js";
+import type { PinnedAction } from "./openapi-contract-pin.js";
 
 /**
  * Synthetic provider-sandbox checkout source for the provider journey screen.

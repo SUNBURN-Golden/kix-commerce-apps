@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { KIX_SDK_0_PIN, OPENAPI_CONTRACT_PIN, OPENAPI_INTEGRATION_GATE_PIN } from "../src/index.js";
-import { gateRequired } from "./support/reviewed-gate.js";
+import { assertReviewedRevision, gateRequired } from "./support/reviewed-gate.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -15,6 +15,14 @@ describe("live gate requirement", () => {
     expect(gateRequired({ CI: "true" })).toBe(true);
     expect(gateRequired({ CI: "true", KIX_REQUIRE_GATE: "0" })).toBe(false);
   });
+});
+
+it("requires the clean reviewed merge commit and tree even when the feature head is available", () => {
+  const pin = OPENAPI_INTEGRATION_GATE_PIN;
+  expect(() => assertReviewedRevision(pin.protocolMergeSha, pin.protocolMergeTree, "")).not.toThrow();
+  expect(() => assertReviewedRevision(pin.protocolFeatureSha, pin.protocolMergeTree, "")).toThrow(/not the reviewed merge/);
+  expect(() => assertReviewedRevision(pin.protocolMergeSha, "0".repeat(40), "")).toThrow(/tree does not match/);
+  expect(() => assertReviewedRevision(pin.protocolMergeSha, pin.protocolMergeTree, "?? extra")).toThrow(/dirty/);
 });
 
 describe("CI workflow", () => {

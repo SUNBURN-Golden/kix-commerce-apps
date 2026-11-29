@@ -272,14 +272,17 @@ describe("local evidence matrix: contract tuple and locks", () => {
       expect(pointerExists(`apps/e2e/tests/journeys/${browser}`)).toBe(true);
       expect(pointerExists(`packages/protocol-adapter/test/${gate}`)).toBe(true);
     }
+    expect(pointerExists(`packages/protocol-adapter/test/${FIXTURE_EVIDENCE.ResaleJourney.readSuite}`)).toBe(true);
     const { protocolMergeSha, files } = fixtureLedger();
     expect(protocolMergeSha).toBe(sharedTuple().protocolMergeSha);
-    expect(Object.keys(files)).toHaveLength(181);
+    expect(Object.keys(files)).toHaveLength(201);
     expect(Object.keys(files)).toEqual(expect.arrayContaining([
       "docs/contracts/openapi/fsm-command-contract.json",
       "reference/booking_resale_admission/fixtures/commerce_journey_conformance_v1.json",
       "reference/booking_resale_admission/fixtures/resale_session.json",
       "reference/read_model/vectors/manifest.json",
+      "reference/read_model/vectors/resale-read-transport.json",
+      "sdk/compat/manifests/manifest.commerce-resale-read-transport-1.json",
       "sdk/conformance/vectors/canonical-encoding.vectors.json",
       "docs/status/COMMERCE_FIXTURE_TUPLE_CONFORMANCE_V1.json",
       "sdk/compat/manifests/manifest.commerce-fixture-8ba7f6c-1.json",

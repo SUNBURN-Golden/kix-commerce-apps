@@ -284,13 +284,7 @@ export interface PendingProducer {
   readonly note: string;
 }
 
-/**
- * A producer change this repo consumed. The p-sdk-0 BOOTSTRAP tuple is vendored
- * under packages/protocol-adapter/vendor/kix-sdk-0 and pin-checked at load time
- * (consume-p-sdk-0, PR #86). Consuming it moved no catalogue, gate, or OpenAPI
- * pin. BOOTSTRAP grants catalogue-schema binding only; it is not semantic
- * conformance, not a live HTTP server, and not production qualification.
- */
+/** Active catalogue provenance for the p-sdk-0 consumption introduced in PR #86. */
 export interface ConsumedProducer {
   readonly id: "consume-p-sdk-0";
   readonly catalogue: "program";

@@ -27,7 +27,7 @@ const expectedKeys = [
 afterEach(() => vi.unstubAllGlobals());
 
 describe("p-sdk-0 offline scenario kit", () => {
-  it("binds all five classes to the existing catalogue and separately records BOOTSTRAP provenance", () => {
+  it("binds all five classes to the existing catalogue and records the current catalogue provenance", () => {
     expect(SDK0_MOCK_SCENARIO_IDS).toHaveLength(9);
     const scenarios = SDK0_MOCK_SCENARIO_IDS.map((fixtureId) => createSdk0MockScenario({ fixtureId, seed: 7 }));
     expect(new Set(scenarios.map((s) => s.klass))).toEqual(new Set(FIXTURE_CLASSES));
@@ -35,7 +35,7 @@ describe("p-sdk-0 offline scenario kit", () => {
       producerMergeSha: KIX_SDK_0_PIN.producerMergeSha,
       manifestSha256: KIX_SDK_0_PIN.manifestSha256,
       catalogueSha256: KIX_SDK_0_PIN.catalogueSha256,
-      profileKind: "BOOTSTRAP", profileRevision: "bootstrap-2", grants: "catalogue-schema-binding only",
+      profileKind: "SEMANTIC_CONFORMANCE", profileRevision: "read-model-reference-1", grants: "none",
       semanticConformance: false, productionEndpoint: false, protocolTruth: false,
     });
     expect(FIXTURE_TUPLE_LITERALS).toMatchObject(KIX_SDK_0_CONSUMPTION_DIGESTS);

@@ -1,0 +1,174 @@
+import { commandFor, type CommerceJourneyCall, type JourneyProof } from "./commerce-journey-command.js";
+import type { CommerceJourneyCases } from "./commerce-journey-stub.js";
+import { FSM_COMMANDS } from "./commerce-journey-fixture.js";
+import type {
+  FixtureListing, FixtureResaleRead, ListingSummary, ResaleReadBodies, ResaleReadInputs,
+  ResaleReadRequest, ResaleReadResult, ResaleReadWatermark,
+} from "./resale-market-reads.js";
+import { sha256Hex } from "./sha256.js";
+import { ProtocolError, type ResaleCaseView } from "./types.js";
+
+type Source = "resale" | "settlement";
+type Recovery = ResaleReadInputs["get_operation_recovery"];
+type FixtureRead = ResaleReadRequest<FixtureResaleRead>;
+type Accepted = { actor: string; subject: Recovery["subject"]; source: Source; position: number; proof: JourneyProof };
+
+function listingSummary(listing: ResaleCaseView): ListingSummary {
+  const amount = listing.fixtureAmount;
+  if (amount === undefined) throw new ProtocolError("Fixture listing amount is missing.", "INVALID_STUB_OBSERVATION");
+  return {
+    listing_id: listing.listingId, show_id: listing.showId, amount,
+    expires_ms: Date.parse(listing.expiresAt), expired: listing.expired, phase: listing.phase, currency: "KRW",
+  };
+}
+
+function listingView(listing: ResaleCaseView): FixtureListing {
+  return {
+    ...listingSummary(listing), right_id: listing.rightId, seller_role: listing.sellerRole, holder_role: listing.holderRole,
+    current_version: listing.currentVersion, payment_ref: listing.paymentRef,
+    ownership_transferred: listing.ownershipTransferred, transfer_id: listing.transferId,
+    settlement_id: listing.settlementId, settlement_gate: listing.settlementGate, funds_executed: false,
+  };
+}
+
+function sameCut(left: ResaleReadWatermark, right: ResaleReadWatermark): boolean {
+  const keys = ["source", "generation", "journal_entries", "logical_time_ms", "token"] as const;
+  return keys.every(key => left[key] === right[key]);
+}
+
+/** Observations of the existing page-local journey stores. Watermarks and receipts are synthetic. */
+export class StubResaleReads {
+  private readonly generation = sha256Hex(String(Math.random())).slice(0, 32);
+  private readonly positions = { resale: 0, settlement: 0 };
+  private logicalTime = 0;
+  private readonly listed = new Set<string>();
+  private readonly accepted = new Map<string, Accepted>();
+  private readonly cuts = new Map<string, ResaleReadWatermark>();
+  private readonly cursors = new Map<string, { actor: string; limit: number; position: number; offset: number }>();
+  private readonly showOrganizers = new Map<string, string>();
+  private readonly debtors = new Map<string, string>();
+
+  constructor(private readonly stores: () => CommerceJourneyCases | undefined) {}
+
+  record(call: CommerceJourneyCall, proof: JourneyProof): void {
+    const { action, actor, body } = commandFor(call);
+    if (action === "reservation_register_show") this.showOrganizers.set(String(body.show_id), String(body.organizer_role));
+    if (action === "settlement_initiate") this.debtors.set(String(body.settlement_id), String(body.debtor_role));
+    if (action === "resale_list_resale") this.listed.add(String(body.listing_id));
+    if (action === "resale_set_clock") this.logicalTime = Number(body.now_ms);
+    const source = action.startsWith("resale_") ? "resale" : action.startsWith("settlement_") ? "settlement" : undefined;
+    if (!source) return;
+    const position = ++this.positions[source];
+    if (source === "resale") this.cursors.clear();
+    const field = FSM_COMMANDS[action][0];
+    const existing = this.accepted.get(call.operationId);
+    if (existing) {
+      // A reused identity cannot be used to recover a later stub observation.
+      this.accepted.set(call.operationId, { ...existing, position: Infinity });
+    } else {
+      const id = String(body[field] ?? source);
+      this.accepted.set(call.operationId, { actor, subject: { action, field, id }, source, position, proof: { ...proof } });
+    }
+  }
+
+  private watermark(source: Source): ResaleReadWatermark {
+    const values = { source, generation: this.generation, journal_entries: this.positions[source],
+      ...(source === "resale" ? { logical_time_ms: this.logicalTime } : {}),
+    };
+    const token = sha256Hex(JSON.stringify(values));
+    const cut = { ...values, token };
+    this.cuts.set(token, cut);
+    return cut;
+  }
+
+  private covers(source: Source, cut: ResaleReadWatermark): boolean {
+    const issued = this.cuts.get(cut.token);
+    return issued !== undefined && issued.source === source && sameCut(issued, cut);
+  }
+
+  read(request: FixtureRead): ResaleReadResult<FixtureResaleRead> {
+    const { query, input } = request;
+    if (typeof input?.actor !== "string" || !input.actor || input.actor.trim() !== input.actor) {
+      throw new ProtocolError("Invalid resale fixture actor.", "READ_REQUEST_INVALID");
+    }
+    const refused = (status: number, error: string) =>
+      ({ kind: "REFUSED", query, status, error, retry_granted: false } as const);
+    const observed = (body: ResaleReadBodies[FixtureResaleRead], cut: ResaleReadWatermark) =>
+      ({ kind: "FIXTURE_ONLY", query, source: "stub", observation: { body, accepted_through: { ...cut } } } as ResaleReadResult<FixtureResaleRead>);
+    if (query === "get_operation_recovery") {
+      const hasCut = Object.hasOwn(input, "through");
+      const requestsCut = Object.hasOwn(input, "request_cut");
+      if (Object.hasOwn(input, "operation_id") === Object.hasOwn(input, "trace_id") ||
+          hasCut === requestsCut || (requestsCut && input.request_cut !== true)) {
+        return refused(400, "READ_REQUEST_INVALID");
+      }
+      const unknown = { kind: "FIXTURE_ONLY", query, source: "stub", observation: { status: "UNKNOWN", retry_granted: false } } as const;
+      const attempt = input.operation_id && this.accepted.get(input.operation_id);
+      if (!attempt || attempt.position === Infinity || attempt.actor !== input.actor ||
+          attempt.subject.action !== input.subject.action || attempt.subject.field !== input.subject.field ||
+          attempt.subject.id !== input.subject.id) return unknown;
+      if (input.request_cut) return observed({ status: "CUT_AVAILABLE", retry_granted: false }, this.watermark(attempt.source));
+      return input.through && this.covers(attempt.source, input.through) && input.through.journal_entries >= attempt.position
+        ? observed({ status: "ACCEPTED", retry_granted: false, receipt: { ...attempt.proof } }, input.through)
+        : unknown;
+    }
+    const source = query === "get_settlement" ? "settlement" : "resale";
+    if (input.minimum_watermark && !this.covers(source, input.minimum_watermark)) {
+      return refused(422, "READ_WATERMARK_UNMET");
+    }
+    const cases = this.stores();
+    const watermark = this.watermark(source);
+    if (query === "list_open_listings") {
+      const limit = input.limit ?? 20;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) return refused(400, "READ_REQUEST_INVALID");
+      const cursor = input.cursor ? this.cursors.get(input.cursor) : undefined;
+      if (input.cursor !== undefined && (!cursor || cursor.actor !== input.actor || cursor.limit !== limit ||
+          cursor.position !== watermark.journal_entries)) return refused(422, "READ_CURSOR_REFUSED");
+      const offset = cursor?.offset ?? 0;
+      const entries = cases ? [...this.listed].map(id => cases.resale.view(id)).filter(
+        row => row.phase === "LISTED" && row.attached && !row.expired).map(listingSummary) : [];
+      const end = offset + limit;
+      const truncated = end < entries.length;
+      const next_cursor = truncated ? sha256Hex(JSON.stringify([watermark.token, input.actor, limit, end])).slice(0, 54) : null;
+      if (next_cursor) this.cursors.set(next_cursor, { actor: input.actor, limit, position: watermark.journal_entries, offset: end });
+      return observed({ entries: entries.slice(offset, end), next_cursor, truncated }, watermark);
+    }
+    const notFound = refused(404, "NOT_FOUND");
+    if (!cases) return notFound;
+    try {
+      switch (query) {
+        case "get_listing": {
+          const listing = cases.resale.view(input.listing_id);
+          if (listing.sellerRole !== input.actor && (!listing.ownershipTransferred || listing.holderRole !== input.actor)) return notFound;
+          return observed(listingView(listing), watermark);
+        }
+        case "get_settlement": {
+          const listing = cases.resale.view(input.listing_id);
+          if (!listing.settlementId) return notFound;
+          const settlement = cases.settlement.view(listing.settlementId);
+          if (input.actor !== this.debtors.get(listing.settlementId) && input.actor !== this.showOrganizers.get(listing.showId)) return notFound;
+          if (settlement.eventId !== listing.listingId &&
+              !(listing.listingId === "listing-A" && listing.settlementId === "settle-resale" && settlement.eventId === "trade-resale-A")) return notFound;
+          return observed({ settlement_id: settlement.settlementId, phase: settlement.phase, trade_id: settlement.eventId, funds_executed: false }, watermark);
+        }
+        case "get_right":
+        case "get_presentation": {
+          const ticket = cases.resale.viewRight(input.right_id);
+          if (ticket.holderRole !== input.actor) return notFound;
+          const identity = { right_id: ticket.rightId, holder_role: ticket.holderRole, version: ticket.version };
+          const right = { ...identity, listing_id: ticket.activeListingId };
+          if (query === "get_right") return observed({ right, ticket: { ...identity, active_listing_id: ticket.activeListingId } }, watermark);
+          const view = cases.resale.viewPresentation({ rightId: input.right_id, holderRole: input.holder_role, version: input.version });
+          return observed({ right, presentation: { right_id: view.rightId, version: view.version, holder_role: view.holderRole,
+            current_version: view.currentVersion, current_holder_role: view.currentHolderRole, matches_current_right: view.matchesCurrentRight,
+            venue_credential_reissued: false, admission_routing_production: false } }, watermark);
+        }
+        default:
+          throw new ProtocolError("Resale read is outside the fixture port.", "NOT_BOUND");
+      }
+    } catch (error) {
+      if (error instanceof ProtocolError && ["UNKNOWN_LISTING", "UNKNOWN_RIGHT", "UNKNOWN_SETTLEMENT"].includes(error.code ?? "")) return notFound;
+      throw error;
+    }
+  }
+}

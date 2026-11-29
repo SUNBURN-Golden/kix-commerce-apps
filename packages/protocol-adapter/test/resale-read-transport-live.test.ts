@@ -1,0 +1,195 @@
+import type { ChildProcess } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { FIXTURE_ACTOR } from "../src/commerce-journey-command.js";
+import { HttpProtocolAdapter } from "../src/http-adapter.js";
+import type { FixtureResaleRead, ResaleReadBodies, ResaleReadResult, ResaleReadWatermark } from "../src/resale-market-reads.js";
+import { RESALE_READ_PATHS } from "../src/resale-read-paths.js";
+import { journeyFor } from "./support/commerce-journey.js";
+import { assertReviewedCheckout, protocolRoot, REVIEWED_GATE_RUNS, startGate, stopGate } from "./support/reviewed-gate.js";
+import { fixtureJourney, orderedActions, through } from "./support/resale-journey.js";
+
+const list = { query: "list_open_listings", input: { actor: "viewer", limit: 1 } } as const;
+const subject = { action: "resale_accept_resale", field: "transfer_id", id: "transfer-1" };
+const unknown = { status: "UNKNOWN", retry_granted: false };
+
+function observed<Q extends FixtureResaleRead>(result: ResaleReadResult<Q>) {
+  expect(result.kind).toBe("FIXTURE_ONLY");
+  if (result.kind !== "FIXTURE_ONLY" || !("body" in result.observation)) throw new Error("Expected fixture envelope");
+  return result.observation as { accepted_through: ResaleReadWatermark; body: ResaleReadBodies[Q] };
+}
+
+describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopback gate", () => {
+  let root: string;
+  let child: ChildProcess | undefined;
+  beforeAll(() => { root = protocolRoot(); assertReviewedCheckout(root); });
+  afterEach(async () => { await stopGate(child); child = undefined; });
+
+  async function open() {
+    const gate = await startGate(root);
+    child = gate.child;
+    return gate.baseUrl;
+  }
+
+  it("observes open listing pages, holder scope, stale presentation, and historical unbound settlement", async () => {
+    const base = await open();
+    const send = vi.fn(fetch);
+    const adapter = new HttpProtocolAdapter(base, send);
+    const market = fixtureJourney(adapter);
+    await through(market, "market-list");
+    const booking = journeyFor("resale", adapter);
+    while (booking.state().confirmed !== "list-A") {
+      const next = booking.state().next;
+      if (!next) throw new Error("Missing qualified listing setup");
+      expect(await booking.run(next), next).toMatchObject({ kind: "CONFIRMED" });
+    }
+    const page = observed<"list_open_listings">(await adapter.readResale(list));
+    expect(page.body).toMatchObject({ entries: [{ listing_id: "list-1", phase: "LISTED", expired: false }], next_cursor: expect.any(String), truncated: true });
+    const next = { ...list.input, cursor: page.body.next_cursor!, minimum_watermark: page.accepted_through };
+    await expect(adapter.readResale({ query: list.query, input: next })).resolves.toMatchObject({
+      observation: { body: { entries: [{ listing_id: "listing-A" }], next_cursor: null, truncated: false } },
+    });
+    await expect(adapter.readResale({ query: list.query, input: { ...next, actor: "different-viewer" } })).resolves.toMatchObject({
+      kind: "REFUSED", status: 422, error: "READ_CURSOR_REFUSED",
+    });
+    await expect(adapter.readResale({ query: list.query, input: { ...list.input, minimum_watermark: {
+      ...page.accepted_through, token: "0".repeat(64),
+    } } })).resolves.toMatchObject({ kind: "REFUSED", status: 422, error: "READ_WATERMARK_UNMET" });
+
+    const listing = { query: "get_listing", input: { actor: "buyer-1", listing_id: "list-1" } } as const;
+    await expect(adapter.readResale(listing)).resolves.toMatchObject({
+      observation: { body: { phase: "LISTED", payment_ref: null, ownership_transferred: false, settlement_id: null, settlement_gate: "UNBOUND" } },
+    });
+    await market.run("market-hold");
+    await expect(adapter.readResale({ ...listing, input: { ...listing.input, actor: "buyer-2" } })).resolves.toMatchObject({ kind: "REFUSED", error: "NOT_FOUND" });
+    await expect(adapter.readResale({ query: list.query, input: next })).resolves.toMatchObject({ kind: "REFUSED", error: "READ_CURSOR_REFUSED" });
+    await market.run("market-pay");
+    await expect(adapter.readResale(listing)).resolves.toMatchObject({
+      observation: { body: { phase: "PAYMENT_NOTED", payment_ref: "cd".repeat(32), ownership_transferred: false } },
+    });
+    await market.run("market-accept");
+    await expect(adapter.readResale({ ...listing, input: { ...listing.input, actor: "buyer-2" } })).resolves.toMatchObject({
+      observation: { body: { phase: "TRANSFERRED", ownership_transferred: true, settlement_id: null, settlement_gate: "UNBOUND" } },
+    });
+    const point = { actor: "buyer-2", right_id: "issue-1" };
+    await expect(adapter.readResale({ query: "get_right", input: point })).resolves.toMatchObject({
+      observation: { body: { right: { holder_role: "buyer-2", version: 2, listing_id: null }, ticket: { active_listing_id: null } } },
+    });
+    await expect(adapter.readResale({ query: "get_right", input: { ...point, actor: "buyer-1" } })).resolves.toMatchObject({ kind: "REFUSED", error: "NOT_FOUND" });
+    for (const [holder_role, version, matches] of [["buyer-1", 1, false], ["buyer-2", 2, true]] as const) {
+      await expect(adapter.readResale({ query: "get_presentation", input: { ...point, holder_role, version } })).resolves.toMatchObject({
+        observation: { body: { presentation: { matches_current_right: matches } } },
+      });
+    }
+    await expect(adapter.readResale({ query: "get_settlement", input: { listing_id: "list-1", actor: "organizer" } })).resolves.toEqual({
+      kind: "REFUSED", query: "get_settlement", status: 404, error: "NOT_FOUND", retry_granted: false,
+    });
+    for (const [url, init] of send.mock.calls) {
+      expect(init).toMatchObject({ method: "POST", redirect: "manual" });
+      expect(new Headers(init?.headers).has("Idempotency-Key")).toBe(false);
+      expect([base + "/x-kix-contract-only/local-call", ...Object.values(RESALE_READ_PATHS).map(path => base + path)]).toContain(url);
+    }
+  });
+
+  it("reads captured and committed settlement through the exact qualified booking resale association", async () => {
+    const adapter = new HttpProtocolAdapter(await open());
+    const booking = journeyFor("resale", adapter);
+    const settlement = { query: "get_settlement", input: { listing_id: "listing-A", actor: "organizer-1" } } as const;
+    while (booking.state().confirmed !== "accept-A") {
+      const { next, decline } = booking.state();
+      if (decline) expect(await booking.run(decline)).toMatchObject({ kind: "REJECTED" });
+      if (!next) throw new Error("Missing qualified settlement setup");
+      expect(await booking.run(next), next).toMatchObject({ kind: "CONFIRMED" });
+      if (next === "bind-resale") await expect(adapter.readResale(settlement)).resolves.toMatchObject({
+        observation: { body: { phase: "CAPTURED", trade_id: "trade-resale-A", settlement_id: "settle-resale" } },
+      });
+    }
+    for (const actor of ["organizer-1", "buyer-B"]) await expect(adapter.readResale({ ...settlement, input: { ...settlement.input, actor } })).resolves.toMatchObject({
+      observation: { body: { phase: "COMMITTED", trade_id: "trade-resale-A", settlement_id: "settle-resale", funds_executed: false } },
+    });
+    await expect(adapter.readResale({ ...settlement, input: { ...settlement.input, actor: "buyer-A" } })).resolves.toMatchObject({ kind: "REFUSED", error: "NOT_FOUND" });
+  });
+
+  it("recovers a lost reply by both original selectors and leaves the journey fenced", async () => {
+    const base = await open();
+    let firstReceipt: unknown;
+    let trace_id: string | null = null;
+    const send = vi.fn<typeof fetch>(async (url, init) => {
+      const response = await fetch(url, init);
+      if (String(url).endsWith("/local-call") && JSON.parse(String(init?.body)).action === subject.action) {
+        firstReceipt = await response.json();
+        trace_id = new Headers(init?.headers).get("X-Request-Id");
+        throw new Error("Lost reply after acceptance");
+      }
+      return response;
+    });
+    const adapter = new HttpProtocolAdapter(base, send);
+    const journey = fixtureJourney(adapter);
+    await through(journey, "market-pay");
+    const stale = observed<"list_open_listings">(await adapter.readResale(list)).accepted_through;
+    const outcome = await journey.run("market-accept");
+    expect(outcome).toMatchObject({ kind: "UNKNOWN", requestId: trace_id });
+    if (!outcome || !trace_id) throw new Error("Missing acceptance trace");
+    const frozen = journey.state();
+    const query = "get_operation_recovery";
+    const identity = { actor: FIXTURE_ACTOR, subject, operation_id: outcome.operationId };
+    const cut = observed<typeof query>(await adapter.readResale({ query, input: { ...identity, request_cut: true } }));
+    expect(cut.body).toEqual({ status: "CUT_AVAILABLE", retry_granted: false });
+    for (const input of [
+      { ...identity, through: stale },
+      { ...identity, through: cut.accepted_through, actor: "wrong-actor" },
+      { ...identity, through: cut.accepted_through, subject: { ...subject, id: "wrong-transfer" } },
+      { ...identity, through: cut.accepted_through, operation_id: "wrong-operation" },
+    ]) await expect(adapter.readResale({ query, input })).resolves.toMatchObject({ observation: unknown });
+    for (const selector of [{ operation_id: outcome.operationId }, { trace_id }]) {
+      const accepted = observed<typeof query>(await adapter.readResale({
+        query, input: { actor: FIXTURE_ACTOR, subject, ...selector, through: cut.accepted_through },
+      }));
+      expect(accepted.accepted_through).toEqual(cut.accepted_through);
+      expect(accepted.body).toEqual({ status: "ACCEPTED", retry_granted: false, receipt: firstReceipt });
+    }
+    expect(await journey.run("market-accept")).toBeUndefined();
+    expect(journey.state()).toEqual(frozen);
+    const writes = send.mock.calls.filter(([url]) => String(url).endsWith("/local-call"));
+    expect(writes.map(([, init]) => JSON.parse(String(init?.body)).action)).toEqual(orderedActions);
+  });
+
+  it("reports a busy worker as CORE_BUSY with one attempt and zero retry authority", async () => {
+    // Use the producer's worker-blocking pattern on its real HTTP server.
+    // The event is released by a cutoff timer and the producer checkout is read-only.
+    const entry = ["-c", `
+from threading import Event, Timer
+from integration_gate.server import build_server
+server = build_server("127.0.0.1", 0, 0.25, 65536)
+perform_read = server.perform_read
+def delayed(query, request):
+    if request["actor"] == "occupy-worker":
+        finish = Event()
+        Timer(1.25, finish.set).start()
+        print("fixture-worker-blocked", flush=True)
+        finish.wait(2)
+    return perform_read(query, request)
+server.perform_read = delayed
+print("integration-gate listening 127.0.0.1", server.server_address[1], flush=True)
+server.serve_forever()
+`];
+    const { baseUrl, child: busyGate } = await startGate(root, [], entry);
+    child = busyGate;
+    let blocked = false;
+    busyGate.stdout?.on("data", chunk => { if (String(chunk).includes("fixture-worker-blocked")) blocked = true; });
+    const send = vi.fn(fetch);
+    const adapter = new HttpProtocolAdapter(baseUrl, send);
+    const occupying = adapter.readResale({ ...list, input: { actor: "occupy-worker" } });
+    for (let wait = 0; wait < 100 && !blocked; wait++) await delay(5);
+    expect(blocked).toBe(true);
+    const query = "get_operation_recovery";
+    const input = { actor: FIXTURE_ACTOR, subject, operation_id: "no-evidence", request_cut: true } as const;
+    await expect(adapter.readResale({ query, input })).resolves.toMatchObject({
+      kind: "REFUSED", status: 503, error: "CORE_BUSY", retry_granted: false,
+    });
+    await expect(occupying).resolves.toMatchObject({ kind: "REFUSED", status: 503, error: "CORE_BUSY" });
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      baseUrl + RESALE_READ_PATHS.list_open_listings, baseUrl + RESALE_READ_PATHS.get_operation_recovery,
+    ]);
+  });
+});

@@ -18,7 +18,7 @@ export const messages = {
     "merge.sessionRecord": "Session record",
     "merge.considered": "consideredAction",
     "merge.none": "none",
-    "merge.consumedProducer": "Consumed producer {id} (PR #{pr}, merge {sha}): SDK catalogue {catalogue}, manifest {manifest}, profile {profile}. The SDK tuple was consumed; the catalogue, the gate, and the five pins did not move. BOOTSTRAP grants {grants} only; not semantic conformance.",
+    "merge.consumedProducer": "SDK consumption {id} (introduced in PR #{pr}). Current protocol merge {sha}, SDK catalogue {catalogue}, manifest {manifest}, profile {profile}, grant {grants}.",
     "merge.openDetail": "Open detail (Enter or Space on the selected row)"
   },
   "ko": {
@@ -40,7 +40,7 @@ export const messages = {
     "merge.sessionRecord": "세션 기록",
     "merge.considered": "consideredAction",
     "merge.none": "none",
-    "merge.consumedProducer": "소비한 producer {id} (PR #{pr}, 병합 {sha}): SDK 목록 {catalogue}, manifest {manifest}, 프로필 {profile}. SDK 튜플을 소비했으며 목록·게이트·다섯 pin은 바뀌지 않았습니다. BOOTSTRAP은 {grants}만 부여하며 의미 적합성을 뜻하지 않습니다.",
+    "merge.consumedProducer": "SDK 사용 {id} (PR #{pr} 도입). 현재 프로토콜 병합 {sha}, SDK 목록 {catalogue}, manifest {manifest}, 프로필 {profile}, 부여 권한 {grants}.",
     "merge.openDetail": "상세 열기 (선택한 행에서 Enter 또는 Space)"
   }
 } as const;

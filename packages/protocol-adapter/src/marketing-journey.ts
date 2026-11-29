@@ -5,7 +5,7 @@ import {
   checkDiscoveryReadTuple,
   type DiscoveryReadTuple,
 } from "./discovery-read.js";
-import { type PinnedAction } from "./openapi-contract-pin.js";
+import type { PinnedAction } from "./openapi-contract-pin.js";
 import { PLATFORM_NOT_COMPOSED, type PlatformNotComposed } from "./platform-journey.js";
 import { isRecord } from "./record.js";
 

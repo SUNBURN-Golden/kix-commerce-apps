@@ -1,3 +1,4 @@
+import { RESALE_READ_PATHS } from "../src/resale-read-paths.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -52,7 +53,7 @@ describe("contract-only OpenAPI pin", () => {
 
   it("records the merged protocol tip and contract-only flags", () => {
     expect(OPENAPI_CONTRACT_PIN.protocolRepo).toBe("SUNBURN-Golden/kix-protocol");
-    expect(OPENAPI_CONTRACT_PIN.protocolMainSha).toBe("4472b0fb64d377d97fd2993673a4485459986606");
+    expect(OPENAPI_CONTRACT_PIN.protocolMainSha).toBe("621f2e262ebb309e9c5534711a207007e3274aee");
     expect(OPENAPI_CONTRACT_PIN.openApiPath).toBe("docs/contracts/openapi/kix-protocol.contract-only.openapi.json");
     expect(OPENAPI_CONTRACT_PIN.infoVersion).toBe(
       "0.3-rc1+sha256:ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
@@ -64,7 +65,7 @@ describe("contract-only OpenAPI pin", () => {
     expect(OPENAPI_CONTRACT_PIN.liveHttpServer).toBe(false);
     expect(OPENAPI_CONTRACT_PIN.productionEndpoint).toBe(false);
     expect(OPENAPI_CONTRACT_PIN.openApiFileSha256).toBe(
-      "2248ff67aa0f43cb98bdd492f63b36fce64c53def6a403a97a7987a128b2d2dc",
+      "768aabd8e756d789a20d7b2fb65c20076017eadc8e8dfafe0b9d13ef7ae7f77d",
     );
     expect(SETTLEMENT_DEPTH_BASELINE.protocolRepo).toBe("SUNBURN-Golden/kix-protocol");
     expect(SETTLEMENT_DEPTH_BASELINE.protocolMainSha).toBe("85145eb33799a7c712890ff81708def8a7d61ee5");
@@ -93,7 +94,7 @@ describe("contract-only OpenAPI pin", () => {
     expect(isPinnedAction("default")).toBe(false);
     expect(isPinnedAction("reconcile")).toBe(false);
     expect(isPinnedAction("reject_external")).toBe(false);
-    expect(PINNED_ACTIONS).toHaveLength(84);
+    expect(PINNED_ACTIONS).toHaveLength(94);
     expect(PINNED_ACTIONS).toBe(GENERATED_COMMANDS);
     expect(isPinnedAction("admit")).toBe(true);
     expect(isPinnedAction("invokeLocalCall")).toBe(false);
@@ -173,8 +174,8 @@ describe("integration-gate OpenAPI pin", () => {
 
   it("records the merged protocol tip and non-production flags", () => {
     expect(OPENAPI_INTEGRATION_GATE_PIN.protocolRepo).toBe("SUNBURN-Golden/kix-protocol");
-    expect(OPENAPI_INTEGRATION_GATE_PIN.protocolMergeSha).toBe("4472b0fb64d377d97fd2993673a4485459986606");
-    expect(OPENAPI_INTEGRATION_GATE_PIN.protocolFeatureSha).toBe("f678040e9de475aaa42602b85c2adcb120cf83ef");
+    expect(OPENAPI_INTEGRATION_GATE_PIN.protocolMergeSha).toBe("621f2e262ebb309e9c5534711a207007e3274aee");
+    expect(OPENAPI_INTEGRATION_GATE_PIN.protocolFeatureSha).toBe("1969dd00b42feb8b6ab8b0c0c66d1a543ecc8dec");
     expect(OPENAPI_INTEGRATION_GATE_PIN.openApiPath).toBe(
       "docs/contracts/openapi/kix-protocol.integration-gate.openapi.json",
     );
@@ -199,7 +200,7 @@ describe("integration-gate OpenAPI pin", () => {
     expect(OPENAPI_INTEGRATION_GATE_PIN.maxInFlight).toBe(8);
     expect(OPENAPI_INTEGRATION_GATE_PIN.readinessJournalDefaultEnabled).toBe(false);
     expect(OPENAPI_INTEGRATION_GATE_PIN.contractOnlyOpenApiFileSha256).toBe(
-      "2248ff67aa0f43cb98bdd492f63b36fce64c53def6a403a97a7987a128b2d2dc",
+      "768aabd8e756d789a20d7b2fb65c20076017eadc8e8dfafe0b9d13ef7ae7f77d",
     );
     expect(OPENAPI_CONTRACT_PIN.liveHttpServer).toBe(false);
     expect(OPENAPI_CONTRACT_PIN.productionEndpoint).toBe(false);
@@ -210,7 +211,9 @@ describe("integration-gate OpenAPI pin", () => {
     expect(asRecord(doc["x-kix-readiness-runtime"]).defaultEnabled).toBe(false);
     expect(asRecord(doc["x-kix-limits"]).maxInFlight).toBe(8);
     expect(asRecord(doc["x-kix-limits"]).durableAcrossRestart).toBe(false);
-    expect(Object.keys(asRecord(doc.paths))).toEqual(["/x-kix-contract-only/local-call"]);
+    expect(Object.keys(asRecord(doc.paths)).sort()).toEqual([
+      "/x-kix-contract-only/local-call", ...Object.values(RESALE_READ_PATHS),
+    ].sort());
     expect(INTEGRATION_GATE_HEALTH_PATH in asRecord(doc.paths)).toBe(false);
     expect(INTEGRATION_GATE_READY_PATH in asRecord(doc.paths)).toBe(false);
     expect(doc).not.toHaveProperty("servers");

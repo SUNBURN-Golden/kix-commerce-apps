@@ -59,7 +59,7 @@ describe("stub startup boundary", () => {
     }
   });
 
-  it.skipIf(!existsSync(path.join(web, "dist/index.html")))("keeps every initial script and preload free of raw pin bytes and meets the tighter node targets", () => {
+  it.skipIf(!existsSync(path.join(web, "dist/index.html")))("keeps every browser script free of Node verification, raw pins and read dispatch and meets the tighter node targets", () => {
     const dist = path.join(web, "dist");
     const html = readFileSync(path.join(dist, "index.html"), "utf8");
     const initial = new Set<string>();
@@ -70,7 +70,7 @@ describe("stub startup boundary", () => {
     }
     expect(initial.size).toBeGreaterThan(0);
     const scripts = readdirSync(path.join(dist, "assets")).filter((name) => name.endsWith(".js"));
-    const text = (ref: string) => readFileSync(path.join(dist, ref), "utf8");
+    const shipped = scripts.map(name => readFileSync(path.join(dist, "assets", name), "utf8")).join("\n");
     const sentinels = [
       ["kix-sdk-0/compat/verify_compat.mjs", "Minimum offline consumer/producer verifier for manifest-v1."],
       ["kix-sdk-0/generate/generate_client.mjs", "Deterministic generator for sdk/generated/catalogue.ts."],
@@ -81,9 +81,12 @@ describe("stub startup boundary", () => {
       const offset = raw.indexOf(marker!);
       expect(offset).toBeGreaterThanOrEqual(0);
       const sentinel = raw.slice(offset, offset + marker!.length);
-      for (const ref of initial) expect(text(ref)).not.toContain(sentinel);
-      expect(scripts.some((name) => !initial.has("assets/" + name) && text("assets/" + name).includes(sentinel))).toBe(true);
+      expect(shipped, file).not.toContain(sentinel);
     }
+    for (const token of [
+      "/x-kix-contract-only/read/", "local fixture resale reads only", "a3fe9d4a96ee4d27881423f88de104aa77e44000c14890e75662e76f7d205bbe",
+      "archived integration_gate bytes drift", "outside the pinned semantic conformance evidence",
+    ]) expect(shipped, token).not.toContain(token);
     const gzip = (ref: string) => gzipSync(readFileSync(path.join(dist, ref)), { level: 9 }).length;
     expect([...initial].reduce((sum, ref) => sum + gzip(ref), 0)).toBeLessThanOrEqual(282000);
     const emitted = readdirSync(path.join(dist, "assets")).filter((name) => /\.(js|css)$/.test(name));

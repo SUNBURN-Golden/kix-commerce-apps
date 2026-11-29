@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import * as commands from "../../src/commerce-journey-command.js";
 import { MARKET_FIXTURE, MARKET_STEPS, type MarketStep } from "../../src/resale-journey-fixture.js";
 import { ResaleJourney, SETTLEMENT_EXAMPLE } from "../../src/resale-journey.js";
-import { MARKET_READS, resaleRead } from "../../src/resale-market-reads.js";
+import { PRODUCT_RESALE_READS, type ResaleReadPort } from "../../src/resale-market-reads.js";
 
 export const orderedActions = ["reservation_set_clock", "reservation_register_show", "resale_set_clock", "reservation_hold",
   "reservation_confirm", "reservation_observe_payment", "reservation_issue", "resale_adopt_issued", "resale_list_resale",
@@ -55,7 +55,7 @@ const refusals: Refusal[] = [
   ["market-pay", "market-cancel", {}, "COMPENSATION_UNDEFINED"],
 ];
 
-export function resaleScenarios(open: () => commands.CommerceJourneyPort, transportCount?: () => number) {
+export function resaleScenarios(open: () => commands.CommerceJourneyPort & ResaleReadPort, transportCount?: () => number) {
   it("confirms each independent fact at its own step and sends only the fixture sequence", async () => {
     const port = open();
     const send = vi.spyOn(port, "advanceCommerceJourney");
@@ -73,7 +73,9 @@ export function resaleScenarios(open: () => commands.CommerceJourneyPort, transp
       "listing.mock_settlement_commit_observed": false, "evidence.chain_owner_current": false } });
     expect(send.mock.calls.map(([call]) => commands.commandFor(call).action)).toEqual(orderedActions);
     const before = transportCount?.();
-    for (const query of MARKET_READS) expect(resaleRead(query)).toEqual({ kind: "NOT_BOUND", query, reason: "No read endpoint at the pinned gate." });
+    for (const query of PRODUCT_RESALE_READS) {
+      await expect(port.readResale({ query })).resolves.toEqual({ kind: "NOT_BOUND", query, reason: "Product and Protocol decisions are pending." });
+    }
     expect(SETTLEMENT_EXAMPLE).toMatchObject({ settlement_id: "settle-1", funds_executed: false });
     expect(send).toHaveBeenCalledTimes(orderedActions.length);
     expect(transportCount?.()).toBe(before);
