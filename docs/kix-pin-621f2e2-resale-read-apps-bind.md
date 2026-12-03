@@ -59,9 +59,7 @@ From the Commerce root, Node 24 runs the same verifier against staged vendored b
 KIX_REQUIRE_GATE=1 KIX_PROTOCOL_ROOT=/workspace/commerce-run/integration/kix-protocol-621f2e2 npm test -w @kix/protocol-adapter -- test/verify-fixture-compat.test.ts
 ```
 
-GitHub Actions run 46262574646 completed successfully at PR #150 head `bb8bc2a73d58094d8891a75d51893bd22e639bdf`. Both required jobs ran to completion. The reviewed-gate job checked out the Protocol merge above and ran the adapter tests with `KIX_REQUIRE_GATE=1`. [Typecheck, build, and test (stub)](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46262574646/job/141345351123) · [Adapter tests against the reviewed gate](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46262574646/job/141345378428)
-
-The fix-round worktree requires a fresh hosted run after publication.
+GitHub Actions run 46272815652 completed successfully at PR #150 head `4fdea1af04d380feda18e1ead98396980b4b32f0`. Both required jobs ran to completion. The reviewed-gate job checked out the Protocol merge above and ran the adapter tests with `KIX_REQUIRE_GATE=1`. Round 2 changes are local and require a hosted run at their published SHA. [Typecheck, build, and test (stub)](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46272815652/job/141377303854) · [Adapter tests against the reviewed gate](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46272815652/job/141377338542)
 
 ### Local command results
 
@@ -114,6 +112,21 @@ Browser composers again validate full command bodies with the pinned SDK. The No
 | Web gzip budget | 755,138 total gzip bytes against the 802,884-byte cap. The browser bundle boundary tests passed. |
 | Pin comparison | All 208 vendored checksums matched the table below. All 42 PIN_FACTS entries matched both the vendored files and the producer checkout. The locked binding file matched main byte for byte. |
 | PR body | The draft includes both SHA statements, both binding tables and the full checksum inventory. [PR body draft](kix-pin-621f2e2-resale-read-pr-body.md) |
+
+### Review round 2
+
+The default Node resale transport uses a direct HTTP connection with a per-request agent. It shares the adapter's timeout, trace, header, redirect and response-body guards. The proxy regression enabled Node 24's environment proxy with loopback outside `NO_PROXY`. A single POST reached the gate with zero proxy contacts and no `Idempotency-Key` header.
+
+Stub recovery records the identity of each fixture write before execution. A reservation write that reuses the resale clock's operation ID makes both the original cut and a new cut request report `UNKNOWN`, whether the reservation succeeds or is refused. An identical dispatch preserves the first receipt. Recovery grants zero retry authority. The proxy regression and both stub regressions failed against the prior published source and passed with these changes.
+
+| Check | Result |
+| --- | --- |
+| Stub with `KIX_REQUIRE_GATE=0` | 5,053 tests passed on Node 22.23.5 across the adapter, web and cold-shell suites. |
+| Reviewed loopback with `KIX_REQUIRE_GATE=1` | All 3,362 adapter tests passed on Node 24.22.1 and Python 3.12.15. On Node 22.23.5, 3,360 passed and the two Node 24 verifier executions skipped. |
+| Manifest verification | The vendored and producer layouts passed with the producer digest shown above. All 208 documented vendored checksums matched, including the 42 PIN_FACTS entries. |
+| Typecheck, build, lint, import-cycle and coverage checks | Passed. |
+| Web gzip budget | 755,314 bytes against the 802,884-byte cap. The asset scan found no Node resale transport or qualification markers. |
+| PR body | The published body still lacks the required material. The draft contains both SHA statements, both binding tables and the verified checksum inventory. [PR body draft](kix-pin-621f2e2-resale-read-pr-body.md) |
 
 ## Vendored file checksums
 

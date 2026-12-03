@@ -12,6 +12,7 @@ type Source = "resale" | "settlement";
 type Recovery = ResaleReadInputs["get_operation_recovery"];
 type FixtureRead = ResaleReadRequest<FixtureResaleRead>;
 type Accepted = { actor: string; subject: Recovery["subject"]; source: Source; position: number; proof: JourneyProof };
+type Command = ReturnType<typeof commandFor>;
 
 function listingSummary(listing: ResaleCaseView): ListingSummary {
   const amount = listing.fixtureAmount;
@@ -42,7 +43,7 @@ export class StubResaleReads {
   private readonly positions = { resale: 0, settlement: 0 };
   private logicalTime = 0;
   private readonly listed = new Set<string>();
-  private readonly accepted = new Map<string, Accepted>();
+  private readonly attempts = new Map<string, { fingerprint: string; accepted?: Accepted } | null>();
   private readonly cuts = new Map<string, ResaleReadWatermark>();
   private readonly cursors = new Map<string, { actor: string; limit: number; position: number; offset: number }>();
   private readonly showOrganizers = new Map<string, string>();
@@ -50,8 +51,21 @@ export class StubResaleReads {
 
   constructor(private readonly stores: () => CommerceJourneyCases | undefined) {}
 
-  record(call: CommerceJourneyCall, proof: JourneyProof): void {
-    const { action, actor, body } = commandFor(call);
+  recordAttempt(call: CommerceJourneyCall): Command {
+    const command = commandFor(call);
+    const { operationId, actor, action, body } = command;
+    const fingerprint = JSON.stringify([actor, action, body]);
+    const prior = this.attempts.get(operationId);
+    if (prior === undefined) {
+      this.attempts.set(operationId, { fingerprint });
+    } else if (prior && prior.fingerprint !== fingerprint) {
+      // Keep an ambiguous identity fenced even if the conflicting write is refused.
+      this.attempts.set(operationId, null);
+    }
+    return command;
+  }
+
+  record({ operationId, action, actor, body }: Command, proof: JourneyProof): void {
     if (action === "reservation_register_show") this.showOrganizers.set(String(body.show_id), String(body.organizer_role));
     if (action === "settlement_initiate") this.debtors.set(String(body.settlement_id), String(body.debtor_role));
     if (action === "resale_list_resale") this.listed.add(String(body.listing_id));
@@ -60,14 +74,11 @@ export class StubResaleReads {
     if (!source) return;
     const position = ++this.positions[source];
     if (source === "resale") this.cursors.clear();
-    const field = FSM_COMMANDS[action][0];
-    const existing = this.accepted.get(call.operationId);
-    if (existing) {
-      // A reused identity cannot be used to recover a later stub observation.
-      this.accepted.set(call.operationId, { ...existing, position: Infinity });
-    } else {
+    const attempt = this.attempts.get(operationId);
+    if (attempt && !attempt.accepted) {
+      const field = FSM_COMMANDS[action][0];
       const id = String(body[field] ?? source);
-      this.accepted.set(call.operationId, { actor, subject: { action, field, id }, source, position, proof: { ...proof } });
+      attempt.accepted = { actor, subject: { action, field, id }, source, position, proof: { ...proof } };
     }
   }
 
@@ -103,8 +114,8 @@ export class StubResaleReads {
         return refused(400, "READ_REQUEST_INVALID");
       }
       const unknown = { kind: "FIXTURE_ONLY", query, source: "stub", observation: { status: "UNKNOWN", retry_granted: false } } as const;
-      const attempt = input.operation_id && this.accepted.get(input.operation_id);
-      if (!attempt || attempt.position === Infinity || attempt.actor !== input.actor ||
+      const attempt = input.operation_id && this.attempts.get(input.operation_id)?.accepted;
+      if (!attempt || attempt.actor !== input.actor ||
           attempt.subject.action !== input.subject.action || attempt.subject.field !== input.subject.field ||
           attempt.subject.id !== input.subject.id) return unknown;
       if (input.request_cut) return observed({ status: "CUT_AVAILABLE", retry_granted: false }, this.watermark(attempt.source));

@@ -1,3 +1,5 @@
+import { request as httpRequest } from "node:http";
+import { Readable } from "node:stream";
 import fsmRaw from "../vendor/commerce-journey/docs/contracts/openapi/fsm-command-contract.json?raw";
 import type { commandFor, FixtureStep } from "./commerce-journey-command.js";
 import manifestRaw from "../vendor/kix-sdk-0/compat/manifests/manifest.commerce-resale-read-transport-1.json?raw";
@@ -76,7 +78,7 @@ type ReadOperation = {
   "x-kix-production-endpoint": boolean;
 };
 type GateDocument = { paths: Record<string, { post?: ReadOperation }>; components: { schemas: Record<string, Schema> } };
-type Exchange = (path: string, init: RequestInit) => Promise<{
+type Exchange = (path: string, init: RequestInit, send: typeof sendDirectRead) => Promise<{
   status: number; body: unknown; trace: { requestId: string; correlationId: string };
 }>;
 
@@ -263,6 +265,43 @@ function matchesPoint(request: Exclude<ResaleReadRequest<FixtureResaleRead>, { q
   }
 }
 
+function sendDirectRead(url: string, init: RequestInit): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const requestHeaders: Record<string, string> = {};
+    new Headers(init.headers).forEach((value, name) => { requestHeaders[name] = value; });
+    // A per-request agent connects directly, independent of Node's global proxy settings.
+    const req = httpRequest(url, {
+      agent: false,
+      method: init.method,
+      headers: requestHeaders,
+      signal: init.signal ?? undefined,
+    }, res => {
+      const status = res.statusCode ?? 0;
+      if (status < 200 || status > 599) {
+        res.destroy();
+        reject(new Error("Invalid integration gate HTTP status."));
+        return;
+      }
+      const headers = new Headers();
+      for (const [name, values] of Object.entries(res.headersDistinct)) {
+        for (const value of values ?? []) headers.append(name, value);
+      }
+      // Response requires a null body for these statuses.
+      if (status === 204 || status === 205 || status === 304) {
+        res.destroy();
+        resolve(new Response(null, { status, headers }));
+        return;
+      }
+      const body = Readable.toWeb(res, {
+        strategy: { highWaterMark: res.readableHighWaterMark, size: (chunk: Uint8Array) => chunk.byteLength },
+      }) as ReadableStream<Uint8Array>;
+      resolve(new Response(body, { status, headers }));
+    });
+    req.once("error", reject);
+    req.end(typeof init.body === "string" ? init.body : undefined);
+  });
+}
+
 export async function dispatchResaleRead<Q extends FixtureResaleRead>(
   request: ResaleReadRequest<Q>, exchange: Exchange, attempts?: ResaleRecoveryAttempts,
 ): Promise<ResaleReadResult<Q>> {
@@ -293,7 +332,7 @@ export async function dispatchResaleRead<Q extends FixtureResaleRead>(
 
   const response = await exchange(path, {
     method: "POST", headers: { accept: "application/json", "content-type": "application/json" }, body: serialized,
-  });
+  }, sendDirectRead);
   const { status, body, trace } = response;
   enforceRemotePayloadGuards(body, true);
   scanFsmReceipt(body);

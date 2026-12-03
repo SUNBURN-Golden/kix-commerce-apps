@@ -9,6 +9,8 @@ manifest sha256: a3fe9d4a96ee4d27881423f88de104aa77e44000c14890e75662e76f7d205bb
 
 Review round 1 restores pinned command-body validation in browser composers, rejects malformed Unicode before read dispatch, and preserves first-acceptance evidence across identical write dispatches.
 
+Review round 2 makes the default Node resale reads connect directly to loopback even with environment proxying enabled. Stub recovery returns `UNKNOWN` when a different write reuses an operation ID, including accepted or refused writes from another fixture machine. Recovery still grants zero retry authority.
+
 ## Bound reads (FIXTURE_ONLY)
 
 Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fixture `actor`. The gate is in memory.
@@ -40,7 +42,7 @@ Both modes return the typed refusal with the reason “Product and Protocol deci
 
 ## Verification
 
-The published head `bb8bc2a73d58094d8891a75d51893bd22e639bdf` passed both required jobs. The reviewed-gate job checked out the pinned Protocol SHA above and ran with `KIX_REQUIRE_GATE=1`. The fix-round changes require their own hosted run. [Stub job](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46262574646/job/141345351123) · [Reviewed-gate job](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46262574646/job/141345378428)
+The published round 1 head `4fdea1af04d380feda18e1ead98396980b4b32f0` passed both required jobs. The reviewed-gate job checked out the pinned Protocol SHA above and ran with `KIX_REQUIRE_GATE=1`. Round 2 requires a hosted run at its published SHA. [Stub job](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46272815652/job/141377303854) · [Reviewed-gate job](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46272815652/job/141377338542)
 
 ## Gate records
 

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { createServer } from "node:http";
+import http, { createServer, type Server } from "node:http";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { commandFor } from "../src/commerce-journey-command.js";
+import { commandFor, FIXTURE_ACTOR } from "../src/commerce-journey-command.js";
 import { FSM_BASE_KEYS } from "../src/commerce-journey-fixture.js";
 import { HttpProtocolAdapter, echoIntegrationGateHeaders } from "../src/http-adapter.js";
 import { StubProtocolAdapter } from "../src/stub-adapter.js";
@@ -22,6 +22,19 @@ const observation = {
   query_digest: createHash("sha256").update('{"input":{"actor":"viewer"},"query":"list_open_listings"}').digest("hex"),
   accepted_through: watermark, body: { entries: [], next_cursor: null, truncated: false },
 };
+
+async function listen(server: Server): Promise<string> {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected a loopback port");
+  return `http://127.0.0.1:${address.port}`;
+}
+
+async function close(server: Server): Promise<void> {
+  server.closeAllConnections();
+  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+}
 
 describe("resale read qualification and exchange", () => {
   it("admits exactly six fixture POST routes and refuses each product read in both adapters", async () => {
@@ -154,17 +167,47 @@ describe("resale read qualification and exchange", () => {
       request.resume();
       response.writeHead(307, { location: "/redirect-target" }).end();
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
+    const origin = await listen(server);
     try {
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Expected a loopback port");
-      const adapter = new HttpProtocolAdapter(`http://127.0.0.1:${address.port}`);
+      const adapter = new HttpProtocolAdapter(origin);
       await expect(adapter.readResale(list)).rejects.toMatchObject({ code: "GATE_TRANSPORT" });
       expect(received).toEqual([RESALE_READ_PATHS.list_open_listings]);
     } finally {
-      server.closeAllConnections();
-      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      await close(server);
+    }
+  });
+
+  it("sends one direct POST and bypasses both global fetch and Node's environment proxy", async () => {
+    const hits = vi.fn();
+    const proxy = createServer((_request, response) => { hits(); response.writeHead(502).end(); });
+    proxy.on("connect", (_request, socket) => {
+      hits();
+      socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+    });
+    const received = vi.fn();
+    const gate = createServer((request, response) => {
+      received(request.method, request.url, request.headers["idempotency-key"]);
+      request.resume();
+      const headers = new Headers();
+      for (const key of ["x-request-id", "x-correlation-id"]) headers.set(key, String(request.headers[key]));
+      response.writeHead(200, echoIntegrationGateHeaders({ headers })).end(JSON.stringify(observation));
+    });
+    const proxyOrigin = await listen(proxy);
+    const gateOrigin = await listen(gate);
+    // Node 24 can install the actual environment proxy without restarting the process.
+    const enableProxy = Reflect.get(http, "setGlobalProxyFromEnv") as
+      ((env: { HTTP_PROXY: string; NO_PROXY: string }) => () => void) | undefined;
+    const restoreProxy = enableProxy?.({ HTTP_PROXY: proxyOrigin, NO_PROXY: "localhost" });
+    const globalSend = vi.spyOn(globalThis, "fetch");
+    try {
+      await expect(new HttpProtocolAdapter(gateOrigin).readResale(list)).resolves.toMatchObject({ kind: "FIXTURE_ONLY" });
+      expect(received.mock.calls).toEqual([["POST", RESALE_READ_PATHS.list_open_listings, undefined]]);
+      expect(globalSend).not.toHaveBeenCalled();
+      expect(hits).not.toHaveBeenCalled();
+    } finally {
+      globalSend.mockRestore();
+      restoreProxy?.();
+      await Promise.all([close(gate), close(proxy)]);
     }
   });
 
@@ -172,6 +215,36 @@ describe("resale read qualification and exchange", () => {
     const send = vi.fn();
     await expect(browserRead(list, send)).resolves.toMatchObject({ kind: "NOT_BOUND", reason: "Fixture HTTP reads require Node loopback." });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("fences stub recovery after a conflicting reservation attempt (show registered: %s)", async registered => {
+    const adapter = new StubProtocolAdapter();
+    if (registered) await through(fixtureJourney(adapter), "market-show");
+    const clock = { step: "resale-clock", operationId: "shared-op", idempotencyKey: "clock-key", links: {} } as const;
+    await adapter.advanceCommerceJourney(clock);
+    const query = "get_operation_recovery";
+    const selector = {
+      actor: FIXTURE_ACTOR, operation_id: clock.operationId, subject: { action: "resale_set_clock", field: "subject_id", id: "clock" },
+    };
+    const cutRequest = { query, input: { ...selector, request_cut: true } } as const;
+    const cut = await adapter.readResale(cutRequest);
+    if (cut.kind !== "FIXTURE_ONLY" || !("body" in cut.observation)) throw new Error("Expected a stub recovery cut");
+    expect(cut.observation.body).toEqual({ status: "CUT_AVAILABLE", retry_granted: false });
+    const cutRead = { query, input: { ...selector, through: cut.observation.accepted_through } } as const;
+    await expect(adapter.advanceCommerceJourney(clock)).rejects.toThrow(/duplicate attempt/);
+    await expect(adapter.readResale(cutRead)).resolves.toMatchObject({
+      observation: { body: { status: "ACCEPTED", retry_granted: false } },
+    });
+    const reserve = adapter.advanceCommerceJourney({
+      step: "market-reserve", operationId: clock.operationId, idempotencyKey: "reserve-key", links: { show_id: "show-1" },
+    });
+    if (registered) await expect(reserve).resolves.toMatchObject({ "reservation.phase": "HELD" });
+    else await expect(reserve).rejects.toMatchObject({ code: "UNKNOWN_SHOW" });
+    for (const request of [cutRequest, cutRead]) {
+      await expect(adapter.readResale(request)).resolves.toMatchObject({
+        kind: "FIXTURE_ONLY", observation: { status: "UNKNOWN", retry_granted: false },
+      });
+    }
   });
 
   it("observes the stub sale through independent listed, paid, transfer, and unbound settlement facts", async () => {

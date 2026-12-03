@@ -126,7 +126,7 @@ export class HttpProtocolAdapter implements CommerceProtocol {
 
   constructor(
     baseUrl: string,
-    private readonly fetchImpl: FetchLike = globalFetch,
+    private readonly fetchImpl?: FetchLike,
     options: HttpProtocolAdapterOptions = {},
   ) {
     requireHttpPins();
@@ -515,7 +515,8 @@ export class HttpProtocolAdapter implements CommerceProtocol {
       return { kind: "NOT_BOUND", query: request.query, reason: "Fixture HTTP reads require Node loopback." } as ResaleReadResult<Q>;
     }
     return dispatchResaleRead(request as ResaleReadRequest<FixtureResaleRead>,
-      (path, init) => this.exchange(this.endpoint(path), init), this.recoveryAttempts) as Promise<ResaleReadResult<Q>>;
+      (path, init, directSend) => this.exchange(this.endpoint(path), init, { send: this.fetchImpl ?? directSend }),
+      this.recoveryAttempts) as Promise<ResaleReadResult<Q>>;
   }
 
   async advanceCommerceJourney(input: CommerceJourneyCall): Promise<JourneyProof> {
@@ -548,7 +549,7 @@ export class HttpProtocolAdapter implements CommerceProtocol {
         "content-type": "application/json",
       },
       body: JSON.stringify(envelope),
-    }, fsm?.dispatched);
+    }, { dispatched: fsm?.dispatched });
     try {
       enforceRemotePayloadGuards(parsed.body, fsm !== undefined);
       fsm?.scan(parsed.body);
@@ -613,7 +614,10 @@ export class HttpProtocolAdapter implements CommerceProtocol {
   private async exchange(
     url: string,
     init: RequestInit,
-    dispatched?: (trace: string) => void,
+    { dispatched, send = this.fetchImpl ?? globalFetch }: {
+      dispatched?: (trace: string) => void;
+      send?: (url: string, init: RequestInit) => Promise<Response>;
+    } = {},
   ): Promise<{ ok: boolean; status: number; body: unknown; trace: { requestId: string; correlationId: string } }> {
     assertSingleAttempt(1);
     const trace = { requestId: newTraceId(), correlationId: newTraceId() };
@@ -637,7 +641,7 @@ export class HttpProtocolAdapter implements CommerceProtocol {
     try {
       dispatched?.(trace.requestId);
       return await Promise.race([
-        this.exchangeOnce(url, { ...init, headers, redirect: "manual", signal: controller.signal }, trace),
+        this.exchangeOnce(url, { ...init, headers, redirect: "manual", signal: controller.signal }, trace, send),
         aborted,
       ]);
     } catch (error) {
@@ -658,10 +662,11 @@ export class HttpProtocolAdapter implements CommerceProtocol {
     url: string,
     init: RequestInit,
     trace: { requestId: string; correlationId: string },
+    send: (url: string, init: RequestInit) => Promise<Response>,
   ): Promise<{ ok: boolean; status: number; body: unknown; trace: { requestId: string; correlationId: string } }> {
     let response: Response;
     try {
-      response = await this.fetchImpl(url, init);
+      response = await send(url, init);
     } catch {
       throw new ProtocolError("Integration gate is unavailable.", "GATE_UNAVAILABLE", trace);
     }

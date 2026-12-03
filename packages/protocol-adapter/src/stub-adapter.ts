@@ -185,8 +185,9 @@ export class StubProtocolAdapter implements CommerceProtocol {
     const [{ runStubCommerceJourney }, reads] = await Promise.all([import("./commerce-journey-stub.js"), this.fixtureReads()]);
     // Its fixed logical clock and identities belong to this fixture journey.
     const cases = this.journeyCases ??= { ...createCaseStores(), settlementMarkers: new Map(), attemptedKeys: new Set() };
-    const proof = runStubCommerceJourney(input, cases);
-    reads.record(input, proof);
+    const command = reads.recordAttempt(input);
+    const proof = runStubCommerceJourney(input, command, cases);
+    reads.record(command, proof);
     return proof;
   }
 
