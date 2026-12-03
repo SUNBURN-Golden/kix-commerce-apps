@@ -12,8 +12,9 @@ import { OPENAPI_INTEGRATION_GATE_PIN, readPinnedIntegrationGateDocument } from 
 import { OPENAPI_CONTRACT_PIN } from "./openapi-contract-pin.js";
 import { enforceRemotePayloadGuards } from "./payload-guards.js";
 import { isRecord } from "./record.js";
-import type {
-  FixtureResaleRead, ResaleReadInputs, ResaleReadRequest, ResaleReadResult, ResaleReadWatermark,
+import {
+  hasSurroundingWhitespace,
+  type FixtureResaleRead, type ResaleReadInputs, type ResaleReadRequest, type ResaleReadResult, type ResaleReadWatermark,
 } from "./resale-market-reads.js";
 import { RESALE_READ_PATHS } from "./resale-read-paths.js";
 import { requireSdkPin } from "./sdk-pin.js";
@@ -139,14 +140,6 @@ function invalidResponse(trace: { requestId: string; correlationId: string }): n
   throw new ProtocolError("Integration gate returned an invalid or miscorrelated resale read.", "GATE_STATUS", trace);
 }
 
-function hasSurroundingWhitespace(id: string): boolean {
-  const first = id.charCodeAt(0);
-  const last = id.charCodeAt(id.length - 1);
-  // The producer's str.strip() also treats the four C0 separators as whitespace.
-  return /^\p{White_Space}|\p{White_Space}$/u.test(id) ||
-    (first >= 0x1c && first <= 0x1f) || (last >= 0x1c && last <= 0x1f);
-}
-
 type Recovery = ResaleReadInputs["get_operation_recovery"];
 type QualifiedCommand = ReturnType<typeof commandFor>;
 type ObservedWrite = { step: FixtureStep; command: QualifiedCommand; trace: string; receiptDigest?: string };
@@ -160,7 +153,7 @@ function verifyFsmCatalogue() {
   fsm = JSON.parse(fsmRaw).commands as Record<string, FsmRoute>;
 }
 
-/** Remembers only HTTP journey attempts admitted by the existing write qualification. */
+/** Correlates recovery by the request trace of a qualified write. */
 export class ResaleRecoveryAttempts {
   private readonly attempts: ObservedWrite[] = [];
 
@@ -178,22 +171,16 @@ export class ResaleRecoveryAttempts {
   }
 
   matches(input: Recovery, receipt: Record<string, unknown>): boolean {
-    const candidates = this.attempts.filter(({ command, trace }) =>
-      input.operation_id !== undefined ? command.operationId === input.operation_id : trace === input.trace_id);
-    const [attempt] = candidates;
+    // Only the gate can bind operation IDs to its generation. Write replies carry no generation.
+    if (input.trace_id === undefined) return true;
+    const attempt = this.attempts.find(({ trace }) => trace === input.trace_id);
     if (attempt === undefined) return true;
     const { step, command } = attempt;
     if (command.actor !== input.actor || command.action !== input.subject.action ||
         command.body[input.subject.field] !== input.subject.id) return false;
     try {
-      // The gate retains first acceptance for an identity repeated with the same wire body.
-      const identity = (write: QualifiedCommand) =>
-        canonicalStringify([write.operationId, write.actor, write.action, write.body]);
-      const firstIdentity = identity(command);
-      if (candidates.slice(1).some(candidate => identity(candidate.command) !== firstIdentity)) return false;
       verifyFsmReceipt(receipt, step, command.action, command.body, command.expectation);
-      const digest = sha256Hex(canonicalStringify(receipt));
-      return candidates.every(({ receiptDigest }) => receiptDigest === undefined || receiptDigest === digest);
+      return attempt.receiptDigest === undefined || attempt.receiptDigest === sha256Hex(canonicalStringify(receipt));
     } catch {
       return false;
     }

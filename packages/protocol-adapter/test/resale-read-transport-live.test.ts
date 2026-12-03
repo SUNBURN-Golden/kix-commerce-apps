@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { FIXTURE_ACTOR } from "../src/commerce-journey-command.js";
 import { HttpProtocolAdapter } from "../src/http-adapter.js";
 import type { FixtureResaleRead, ResaleReadBodies, ResaleReadResult, ResaleReadWatermark } from "../src/resale-market-reads.js";
+import { ResaleJourney } from "../src/resale-journey.js";
 import { RESALE_READ_PATHS } from "../src/resale-read-paths.js";
 import { journeyFor } from "./support/commerce-journey.js";
 import { assertReviewedCheckout, protocolRoot, REVIEWED_GATE_RUNS, startGate, stopGate } from "./support/reviewed-gate.js";
@@ -25,8 +26,8 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
   beforeAll(() => { root = protocolRoot(); assertReviewedCheckout(root); });
   afterEach(async () => { await stopGate(child); child = undefined; });
 
-  async function open() {
-    const gate = await startGate(root);
+  async function open(port = "0") {
+    const gate = await startGate(root, [], ["-m", "integration_gate", "--port", port]);
     child = gate.child;
     return gate.baseUrl;
   }
@@ -76,9 +77,11 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
       observation: { body: { right: { holder_role: "buyer-2", version: 2, listing_id: null }, ticket: { active_listing_id: null } } },
     });
     await expect(adapter.readResale({ query: "get_right", input: { ...point, actor: "buyer-1" } })).resolves.toMatchObject({ kind: "REFUSED", error: "NOT_FOUND" });
-    for (const [holder_role, version, matches] of [["buyer-1", 1, false], ["buyer-2", 2, true]] as const) {
+    for (const [holder_role, version, matches] of [
+      ["buyer-1", 1, false], ["buyer-2", 0, false], ["buyer-2", 101, false], ["buyer-2", 2, true],
+    ] as const) {
       await expect(adapter.readResale({ query: "get_presentation", input: { ...point, holder_role, version } })).resolves.toMatchObject({
-        observation: { body: { presentation: { matches_current_right: matches } } },
+        observation: { body: { presentation: { version, matches_current_right: matches } } },
       });
     }
     await expect(adapter.readResale({ query: "get_settlement", input: { listing_id: "list-1", actor: "organizer" } })).resolves.toEqual({
@@ -152,6 +155,54 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     expect(journey.state()).toEqual(frozen);
     const writes = send.mock.calls.filter(([url]) => String(url).endsWith("/local-call"));
     expect(writes.map(([, init]) => JSON.parse(String(init?.body)).action)).toEqual(orderedActions);
+  });
+
+  it("recovers a reused operation ID through a fresh cut after restarting the gate on the same port", async () => {
+    const base = await open();
+    const send = vi.fn(fetch);
+    const adapter = new HttpProtocolAdapter(base, send);
+    const operationId = "reused-op";
+    const journey = (generation: string) => new ResaleJourney(adapter, step => ({
+      operationId: step === "resale-clock" || step === "market-reserve" ? operationId : `${generation}-${step}`,
+      idempotencyKey: `key-${generation}-${step}`,
+    }));
+    const query = "get_operation_recovery";
+    const selector = {
+      actor: FIXTURE_ACTOR, operation_id: operationId,
+      subject: { action: "resale_set_clock", field: "subject_id", id: "clock" },
+    };
+    const requestCut = { query, input: { ...selector, request_cut: true } } as const;
+
+    await through(journey("before-restart"), "resale-clock");
+    const firstTrace = new Headers(send.mock.lastCall?.[1]?.headers).get("X-Request-Id");
+    if (!firstTrace) throw new Error("Missing original clock write trace");
+    const before = observed<typeof query>(await adapter.readResale(requestCut));
+    expect(before.body).toEqual({ status: "CUT_AVAILABLE", retry_granted: false });
+    await stopGate(child);
+    expect(await open(new URL(base).port)).toBe(base);
+
+    await expect(adapter.readResale(requestCut)).resolves.toMatchObject({ observation: unknown });
+    const restartedJourney = journey("after-restart");
+    await through(restartedJourney, "resale-clock");
+    const after = observed<typeof query>(await adapter.readResale(requestCut));
+    expect(after.body).toEqual({ status: "CUT_AVAILABLE", retry_granted: false });
+    expect(after.accepted_through.generation).not.toBe(before.accepted_through.generation);
+
+    await expect(adapter.readResale({ query, input: { ...selector, through: before.accepted_through } }))
+      .resolves.toMatchObject({ observation: unknown });
+    await expect(adapter.readResale({
+      query, input: { actor: selector.actor, subject: selector.subject, trace_id: firstTrace, through: after.accepted_through },
+    })).resolves.toMatchObject({ observation: unknown });
+    const throughNewCut = { query, input: { ...selector, through: after.accepted_through } } as const;
+    await expect(adapter.readResale(throughNewCut)).resolves.toMatchObject({
+      observation: { body: { status: "ACCEPTED", retry_granted: false, receipt: { duplicate: false, applied: "set_clock" } } },
+    });
+
+    expect(await restartedJourney.run("market-reserve")).toMatchObject({ kind: "CONFIRMED" });
+    await expect(adapter.readResale(throughNewCut)).resolves.toMatchObject({ observation: unknown });
+    const writes = send.mock.calls.filter(([url]) => String(url).endsWith("/local-call"));
+    expect(writes.map(([, init]) => JSON.parse(String(init?.body)).action))
+      .toEqual([...orderedActions.slice(0, 3), ...orderedActions.slice(0, 4)]);
   });
 
   it("reports a busy worker as CORE_BUSY with one attempt and zero retry authority", async () => {

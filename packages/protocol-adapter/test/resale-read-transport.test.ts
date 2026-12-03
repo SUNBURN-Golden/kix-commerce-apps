@@ -68,11 +68,11 @@ describe("resale read qualification and exchange", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("retains first-acceptance evidence across identical dispatches and refuses conflicting identities", () => {
+  it("checks the receipt for the exact write trace even when another write reuses its operation ID", () => {
     const step = "resale-clock";
     const command = commandFor({ step, operationId: "op-clock", idempotencyKey: "key-clock", links: {} });
     const input = {
-      actor: command.actor, operation_id: command.operationId, request_cut: true,
+      actor: command.actor, trace_id: "first-trace", request_cut: true,
       subject: { action: command.action, field: "subject_id", id: "clock" },
     } as const;
     const receipt = {
@@ -83,19 +83,15 @@ describe("resale read qualification and exchange", () => {
     const attempts = new ResaleRecoveryAttempts();
     const first = attempts.begin(step, command);
     first.dispatch("first-trace");
-    const replay = commandFor({ step, operationId: "op-clock", idempotencyKey: "key-clock", links: {} });
-    attempts.begin(step, replay).dispatch("replay-trace");
-
     expect(attempts.matches(input, receipt)).toBe(true);
     first.confirmed(receipt);
     expect(attempts.matches(input, receipt)).toBe(true);
     expect(attempts.matches(input, { ...receipt, duplicate: true })).toBe(false);
+    expect(attempts.matches(input, { ...receipt, role_authenticated: true })).toBe(false);
 
     const conflict = commandFor({ step, operationId: "op-clock", idempotencyKey: "key-changed", links: {} });
     attempts.begin(step, conflict).dispatch("conflict-trace");
-    expect(attempts.matches(input, receipt)).toBe(false);
-    const { operation_id: _operationId, ...traceInput } = input;
-    expect(attempts.matches({ ...traceInput, trace_id: "first-trace" }, receipt)).toBe(true);
+    expect(attempts.matches(input, receipt)).toBe(true);
   });
 
   it("rejects unlisted routes, malformed selectors and a non-loopback origin before sending", async () => {
@@ -247,6 +243,36 @@ describe("resale read qualification and exchange", () => {
     }
   });
 
+  it("evicts the oldest stub recovery receipt after 129 accepted writes", async () => {
+    const adapter = new StubProtocolAdapter();
+    const query = "get_operation_recovery";
+    const selector = (index: number) => ({
+      actor: FIXTURE_ACTOR, operation_id: `clock-${index}`,
+      subject: { action: "resale_set_clock", field: "subject_id", id: "clock" },
+    });
+    const requestCut = (index: number) => adapter.readResale({ query, input: { ...selector(index), request_cut: true } });
+    const write = (index: number) => adapter.advanceCommerceJourney({
+      step: "resale-clock", operationId: selector(index).operation_id, idempotencyKey: `key-${index}`, links: {},
+    });
+
+    for (let index = 0; index < 128; index++) await write(index);
+    const cut = await requestCut(0);
+    if (cut.kind !== "FIXTURE_ONLY" || !("body" in cut.observation)) throw new Error("Expected a stub recovery cut");
+    expect(cut.observation.body).toEqual({ status: "CUT_AVAILABLE", retry_granted: false });
+    const through = cut.observation.accepted_through;
+    await expect(adapter.readResale({ query, input: { ...selector(0), through } })).resolves.toMatchObject({
+      observation: { body: { status: "ACCEPTED", retry_granted: false } },
+    });
+
+    await write(128);
+    const unknown = { kind: "FIXTURE_ONLY", observation: { status: "UNKNOWN", retry_granted: false } };
+    await expect(requestCut(0)).resolves.toMatchObject(unknown);
+    await expect(adapter.readResale({ query, input: { ...selector(0), through } })).resolves.toMatchObject(unknown);
+    await expect(adapter.readResale({ query, input: { ...selector(1), through } })).resolves.toMatchObject({
+      observation: { body: { status: "ACCEPTED", retry_granted: false } },
+    });
+  });
+
   it("observes the stub sale through independent listed, paid, transfer, and unbound settlement facts", async () => {
     const adapter = new StubProtocolAdapter();
     const journey = fixtureJourney(adapter);
@@ -268,5 +294,12 @@ describe("resale read qualification and exchange", () => {
     await expect(adapter.readResale({ query: "get_settlement", input: listing.input })).resolves.toMatchObject({
       kind: "REFUSED", status: 404, error: "NOT_FOUND",
     });
+    for (const [version, matches] of [[0, false], [101, false], [2, true]] as const) {
+      await expect(adapter.readResale({
+        query: "get_presentation", input: { actor: "buyer-2", right_id: "issue-1", holder_role: "buyer-2", version },
+      })).resolves.toMatchObject({
+        observation: { body: { presentation: { version, current_version: 2, matches_current_right: matches } } },
+      });
+    }
   });
 });

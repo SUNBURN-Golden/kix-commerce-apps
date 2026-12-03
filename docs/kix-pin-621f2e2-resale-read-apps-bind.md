@@ -29,7 +29,7 @@ Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fi
 | Active settlement | `/x-kix-contract-only/read/get_settlement` | `listing_id`, optional `minimum_watermark` | Authorized binding view. A null binding yields `404 NOT_FOUND`. The qualified `listing-A` binding yields `settle-resale`. |
 | Uncertain operation | `/x-kix-contract-only/read/get_operation_recovery` | `operation_id` or `trace_id`, `subject` with `action`, `field`, `id`, then `request_cut: true` or `through` | `CUT_AVAILABLE`, `ACCEPTED`, `UNKNOWN`, or HTTP 503 `CORE_BUSY`. Retry authority is zero. |
 
-A recovery read uses the original actor, operation ID or write trace, and subject. The caller can explicitly request a source cut and then read through that exact cut. A correlated `ACCEPTED` carries the first receipt as fixture evidence. Identical dispatches preserve recovery for the original operation ID. Conflicting dispatch identities fail local correlation when both are known. The journey keeps its write fence and existing facts. Listed, payment observed, accepted/transferred, and settled remain separately observed facts. The SDK catalogue also contains local-call point queries. They retain their own envelopes and view types.
+A recovery read uses the original actor, operation ID or write trace, and subject. The caller can explicitly request a source cut and then read through that exact cut. A correlated `ACCEPTED` carries the first receipt as fixture evidence. The gate correlates operation IDs within the generation named by the cut. The adapter also checks the recorded write and receipt for a locally known trace. A cut from a prior gate generation or an ambiguous identity leaves the result `UNKNOWN`. The journey keeps its write fence and existing facts. Listed, payment observed, accepted/transferred, and settled remain separately observed facts. The SDK catalogue also contains local-call point queries. They retain their own envelopes and view types.
 
 ## Still NOT_BOUND
 
@@ -59,7 +59,7 @@ From the Commerce root, Node 24 runs the same verifier against staged vendored b
 KIX_REQUIRE_GATE=1 KIX_PROTOCOL_ROOT=/workspace/commerce-run/integration/kix-protocol-621f2e2 npm test -w @kix/protocol-adapter -- test/verify-fixture-compat.test.ts
 ```
 
-GitHub Actions run 46272815652 completed successfully at PR #150 head `4fdea1af04d380feda18e1ead98396980b4b32f0`. Both required jobs ran to completion. The reviewed-gate job checked out the Protocol merge above and ran the adapter tests with `KIX_REQUIRE_GATE=1`. Round 2 changes are local and require a hosted run at their published SHA. [Typecheck, build, and test (stub)](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46272815652/job/141377303854) · [Adapter tests against the reviewed gate](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/46272815652/job/141377338542)
+GitHub Actions run 47017765983 passed at published PR #150 head `cfb7e2db4073121a0f39f8ec18a8eb26eabb907e`, including the required stub and reviewed-gate jobs. The gate job checked out the Protocol merge above and ran the adapter tests with `KIX_REQUIRE_GATE=1`. The follow-up fixes below were verified locally. [Typecheck, build, and test (stub)](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47017765983/job/143951478283) · [Adapter tests against the reviewed gate](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47017765983/job/143951524655)
 
 ### Local command results
 
@@ -126,7 +126,22 @@ Stub recovery records the identity of each fixture write before execution. A res
 | Manifest verification | The vendored and producer layouts passed with the producer digest shown above. All 208 documented vendored checksums matched, including the 42 PIN_FACTS entries. |
 | Typecheck, build, lint, import-cycle and coverage checks | Passed. |
 | Web gzip budget | 755,314 bytes against the 802,884-byte cap. The asset scan found no Node resale transport or qualification markers. |
-| PR body | The published body still lacks the required material. The draft contains both SHA statements, both binding tables and the verified checksum inventory. [PR body draft](kix-pin-621f2e2-resale-read-pr-body.md) |
+| PR body | The published body contains both SHA statements, both binding tables and all 208 checksum rows. [PR #150](https://github.com/SUNBURN-Golden/kix-commerce-apps/pull/150) |
+
+### Round 2 follow-up
+
+The stub presentation read accepts nonnegative safe-integer versions and reports whether the requested version and holder match the current right. Both adapters report versions 0 and 101 as historical mismatches after the fixture transfer. The stub shares a 128-receipt recovery buffer across resale and settlement. After the 129th receipt, both a fresh cut request and a read through a previously issued cut return `UNKNOWN` for the evicted receipt.
+
+On the pinned gate, a same-port restart leaves the old cut and original write trace `UNKNOWN`. A fresh cut recovers the receipt for an accepted write that reuses the operation ID with a different key. Reusing the ID again in that same gate generation fences recovery. Every recovery result grants zero retry authority.
+
+| Check | Local result |
+| --- | --- |
+| Stub with `KIX_REQUIRE_GATE=0` | 5,054 tests passed on Node 22 across the adapter, web and cold-shell suites. |
+| Reviewed loopback with `KIX_REQUIRE_GATE=1` | 3,362 tests passed on Node 22 and Python 3.12. The two Node 24 verifier cases skipped here and passed in the 94-test focused Node 24 run. |
+| Chrome browser journeys | All 281 tests passed across 54 files. The run recorded zero non-loopback requests, non-GET requests and application network calls. |
+| Typecheck, build, lint, import-cycle and coverage checks | Passed, including the browser test workspace typecheck. |
+| Web gzip budget | 755,626 bytes against the 802,884-byte cap. The built assets contained no Node resale transport or qualification code. |
+| Vendored provenance | All 208 checksums match the published PR body and the vendored files. All 42 PIN_FACTS entries also match the pinned checkout. The locked binding file matches main byte for byte. |
 
 ## Vendored file checksums
 

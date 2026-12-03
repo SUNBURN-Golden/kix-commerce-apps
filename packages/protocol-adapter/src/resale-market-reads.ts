@@ -38,6 +38,14 @@ export type ResaleReadRequest<Q extends ResaleReadName = ResaleReadName> = {
   [K in Q]: K extends FixtureResaleRead ? { query: K; input: ResaleReadInputs[K] } : { query: K };
 }[Q];
 
+export function hasSurroundingWhitespace(id: string): boolean {
+  const first = id.charCodeAt(0);
+  const last = id.charCodeAt(id.length - 1);
+  // The producer's str.strip() also treats the four C0 separators as whitespace.
+  return /^\p{White_Space}|\p{White_Space}$/u.test(id) ||
+    (first >= 0x1c && first <= 0x1f) || (last >= 0x1c && last <= 0x1f);
+}
+
 export interface ListingSummary {
   listing_id: string;
   show_id: string;

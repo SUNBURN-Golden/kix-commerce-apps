@@ -1,9 +1,10 @@
 import { commandFor, type CommerceJourneyCall, type JourneyProof } from "./commerce-journey-command.js";
 import type { CommerceJourneyCases } from "./commerce-journey-stub.js";
 import { FSM_COMMANDS } from "./commerce-journey-fixture.js";
-import type {
-  FixtureListing, FixtureResaleRead, ListingSummary, ResaleReadBodies, ResaleReadInputs,
-  ResaleReadRequest, ResaleReadResult, ResaleReadWatermark,
+import {
+  hasSurroundingWhitespace,
+  type FixtureListing, type FixtureResaleRead, type ListingSummary, type ResaleReadBodies, type ResaleReadInputs,
+  type ResaleReadRequest, type ResaleReadResult, type ResaleReadWatermark,
 } from "./resale-market-reads.js";
 import { sha256Hex } from "./sha256.js";
 import { ProtocolError, type ResaleCaseView } from "./types.js";
@@ -13,6 +14,7 @@ type Recovery = ResaleReadInputs["get_operation_recovery"];
 type FixtureRead = ResaleReadRequest<FixtureResaleRead>;
 type Accepted = { actor: string; subject: Recovery["subject"]; source: Source; position: number; proof: JourneyProof };
 type Command = ReturnType<typeof commandFor>;
+const RECOVERY_RECEIPTS = 128; // Pinned integration gate's shared resale and settlement limit.
 
 function listingSummary(listing: ResaleCaseView): ListingSummary {
   const amount = listing.fixtureAmount;
@@ -43,7 +45,8 @@ export class StubResaleReads {
   private readonly positions = { resale: 0, settlement: 0 };
   private logicalTime = 0;
   private readonly listed = new Set<string>();
-  private readonly attempts = new Map<string, { fingerprint: string; accepted?: Accepted } | null>();
+  private readonly attempts = new Map<string, { fingerprint: string; receiptNumber?: number } | null>();
+  private readonly receipts = new Map<number, Accepted>();
   private readonly cuts = new Map<string, ResaleReadWatermark>();
   private readonly cursors = new Map<string, { actor: string; limit: number; position: number; offset: number }>();
   private readonly showOrganizers = new Map<string, string>();
@@ -74,12 +77,17 @@ export class StubResaleReads {
     if (!source) return;
     const position = ++this.positions[source];
     if (source === "resale") this.cursors.clear();
-    const attempt = this.attempts.get(operationId);
-    if (attempt && !attempt.accepted) {
-      const field = FSM_COMMANDS[action][0];
-      const id = String(body[field] ?? source);
-      attempt.accepted = { actor, subject: { action, field, id }, source, position, proof: { ...proof } };
+    const receiptNumber = this.positions.resale + this.positions.settlement;
+    const field = FSM_COMMANDS[action][0];
+    const id = String(body[field] ?? source);
+    this.receipts.set(receiptNumber, { actor, subject: { action, field, id }, source, position, proof: { ...proof } });
+    if (this.receipts.size > RECOVERY_RECEIPTS) {
+      const oldest = this.receipts.keys().next();
+      if (!oldest.done) this.receipts.delete(oldest.value);
     }
+    const attempt = this.attempts.get(operationId);
+    // Keep the first receipt number after eviction so this identity cannot resolve to a newer write.
+    if (attempt && attempt.receiptNumber === undefined) attempt.receiptNumber = receiptNumber;
   }
 
   private watermark(source: Source): ResaleReadWatermark {
@@ -114,14 +122,21 @@ export class StubResaleReads {
         return refused(400, "READ_REQUEST_INVALID");
       }
       const unknown = { kind: "FIXTURE_ONLY", query, source: "stub", observation: { status: "UNKNOWN", retry_granted: false } } as const;
-      const attempt = input.operation_id && this.attempts.get(input.operation_id)?.accepted;
-      if (!attempt || attempt.actor !== input.actor ||
-          attempt.subject.action !== input.subject.action || attempt.subject.field !== input.subject.field ||
-          attempt.subject.id !== input.subject.id) return unknown;
-      if (input.request_cut) return observed({ status: "CUT_AVAILABLE", retry_granted: false }, this.watermark(attempt.source));
-      return input.through && this.covers(attempt.source, input.through) && input.through.journal_entries >= attempt.position
-        ? observed({ status: "ACCEPTED", retry_granted: false, receipt: { ...attempt.proof } }, input.through)
+      const receiptNumber = input.operation_id ? this.attempts.get(input.operation_id)?.receiptNumber : undefined;
+      const receipt = receiptNumber === undefined ? undefined : this.receipts.get(receiptNumber);
+      if (!receipt || receipt.actor !== input.actor ||
+          receipt.subject.action !== input.subject.action || receipt.subject.field !== input.subject.field ||
+          receipt.subject.id !== input.subject.id) return unknown;
+      if (input.request_cut) return observed({ status: "CUT_AVAILABLE", retry_granted: false }, this.watermark(receipt.source));
+      return input.through && this.covers(receipt.source, input.through) && input.through.journal_entries >= receipt.position
+        ? observed({ status: "ACCEPTED", retry_granted: false, receipt: { ...receipt.proof } }, input.through)
         : unknown;
+    }
+    if (query === "get_presentation") {
+      const { holder_role, version } = input;
+      if (!Number.isSafeInteger(version) || version < 0 || typeof holder_role !== "string" ||
+          !holder_role || [...holder_role].length > 100 || /[\uD800-\uDFFF]/u.test(holder_role) ||
+          hasSurroundingWhitespace(holder_role)) return refused(400, "READ_REQUEST_INVALID");
     }
     const source = query === "get_settlement" ? "settlement" : "resale";
     if (input.minimum_watermark && !this.covers(source, input.minimum_watermark)) {
@@ -169,9 +184,9 @@ export class StubResaleReads {
           const identity = { right_id: ticket.rightId, holder_role: ticket.holderRole, version: ticket.version };
           const right = { ...identity, listing_id: ticket.activeListingId };
           if (query === "get_right") return observed({ right, ticket: { ...identity, active_listing_id: ticket.activeListingId } }, watermark);
-          const view = cases.resale.viewPresentation({ rightId: input.right_id, holderRole: input.holder_role, version: input.version });
-          return observed({ right, presentation: { right_id: view.rightId, version: view.version, holder_role: view.holderRole,
-            current_version: view.currentVersion, current_holder_role: view.currentHolderRole, matches_current_right: view.matchesCurrentRight,
+          return observed({ right, presentation: { right_id: ticket.rightId, version: input.version, holder_role: input.holder_role,
+            current_version: ticket.version, current_holder_role: ticket.holderRole,
+            matches_current_right: ticket.eligible && ticket.version === input.version && ticket.holderRole === input.holder_role,
             venue_credential_reissued: false, admission_routing_production: false } }, watermark);
         }
         default:
