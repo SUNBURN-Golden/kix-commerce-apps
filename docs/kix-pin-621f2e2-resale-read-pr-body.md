@@ -17,9 +17,9 @@ Review round 4 rejects recovery cuts below the receipt's journal or clock bounds
 
 Review round 5 rejects an `ACCEPTED` reply through a cut observed before the tracked write in the same gate generation. Listing reads require payment and transfer references, the version advance, and consistent settlement facts before granting transferred-holder visibility.
 
-Review round 6 preserves the original operation-ID receipt after an identical dispatch from a second adapter. Transfer recovery independently checks the minimum journal size implied by the receipt and rejects the historical five-entry cut for the sixth-entry transfer. Listing reads require a valid fixture payment reference in paid phases and a valid transfer ID before granting transferred-holder visibility.
+Review round 6 preserves the original operation-ID receipt after an identical dispatch from a second adapter. The reviewed gate returns `UNKNOWN` through the five-entry cut for the historical sixth-entry transfer. Listing reads require a valid fixture payment reference in paid phases and a valid transfer ID before granting transferred-holder visibility.
 
-The fixes after `e8377cd` require a covering observation for transfer recovery, reject mock settlement commits before transfer, and accept presentation comparison versions above the JavaScript safe-integer limit when the number is representable. The extra-clock regression rejects a substituted transfer receipt at entry six and recovers it at entry seven through both selectors. Each read sends one request and grants zero retry authority.
+Transfer recovery accepts covering watermarks from any same-source read. The extra-clock regression returns `UNKNOWN` at entry six and recovers the receipt at entry seven through both selectors. Each read sends one request and grants zero retry authority. Listing reads enforce the pinned listing phases and reject mock settlement commits before transfer. Presentation reads accept comparison versions above the JavaScript safe-integer limit when the number is representable.
 
 ## Bound reads (FIXTURE_ONLY)
 
@@ -34,7 +34,7 @@ Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fi
 | Active settlement | `/x-kix-contract-only/read/get_settlement` | `listing_id`, optional `minimum_watermark` | Authorized binding view. A null binding yields `404 NOT_FOUND`. The qualified `listing-A` binding yields `settle-resale`. |
 | Uncertain operation | `/x-kix-contract-only/read/get_operation_recovery` | `operation_id` or `trace_id`, `subject` with `action`, `field`, `id`, then `request_cut: true` or `through` | `CUT_AVAILABLE`, `ACCEPTED`, `UNKNOWN`, or HTTP 503 `CORE_BUSY`. Retry authority is zero. |
 
-A recovery read uses the original actor, operation ID or write trace, and subject. The caller can explicitly request a source cut and then read through that exact cut. A correlated `ACCEPTED` carries the first receipt as fixture evidence. The gate fences conflicting identity reuse and checks the absolute receipt position. The adapter checks receipt consistency and correlates locally tracked traces. The journey keeps its write fence and existing facts. Listed, payment observed, accepted/transferred, and settled remain separately observed facts. The SDK catalogue also contains local-call point queries. They retain their own envelopes and view types.
+A recovery read uses the original actor, operation ID or write trace, and subject. The caller can use any covering same-source read watermark or explicitly request a source cut. A correlated `ACCEPTED` carries the first receipt as fixture evidence. The gate fences conflicting identity reuse and checks the absolute receipt position. The adapter checks receipt consistency and correlates locally tracked traces. The journey keeps its write fence and existing facts. Listed, payment observed, accepted/transferred, and settled remain separately observed facts. The SDK catalogue also contains local-call point queries. They retain their own envelopes and view types.
 
 ## Still NOT_BOUND
 
@@ -52,7 +52,7 @@ Both modes return the typed refusal with the reason “Product and Protocol deci
 
 ## Verification
 
-The published head `e8377cd` passed all 12 jobs, including the required stub and reviewed-gate jobs. The reviewed-gate job checked out the pinned Protocol SHA above and ran with `KIX_REQUIRE_GATE=1`. The working-tree fixes await hosted CI on their published revision. [Commerce apps CI run 47040112102](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47040112102)
+The published head `8b2eb8383e1dbceab1b62ad54c5bdfa5f061dbbd` passed all 12 jobs, including the required stub and reviewed-gate jobs. The reviewed-gate job checked out the pinned Protocol SHA above and ran with `KIX_REQUIRE_GATE=1`. The working-tree fixes await hosted CI on their published revision. [Commerce apps CI run 47050062475](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47050062475)
 
 ## Gate records
 

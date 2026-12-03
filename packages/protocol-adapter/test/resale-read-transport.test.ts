@@ -92,7 +92,7 @@ describe("resale read qualification and exchange", () => {
       applied: "set_clock", external_marketplace: "UNSUPPORTED", external_payment: "UNSUPPORTED",
       lifecycle_authority: "IN_MEMORY_FSM", logical_time_ms: 1_000_000, provenance: "MOCK_GATE_ONLY",
     };
-    const attempts = new ResaleRecoveryAttempts(base);
+    const attempts = new ResaleRecoveryAttempts();
     attempts.observePosition(watermark);
     const first = attempts.begin(step, command);
     first.dispatch("first-trace");

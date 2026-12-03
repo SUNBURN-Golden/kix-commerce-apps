@@ -76,7 +76,9 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     await expect(adapter.readResale(listing)).resolves.toMatchObject({
       observation: { body: { phase: "LISTED", payment_ref: null, ownership_transferred: false, settlement_id: null, settlement_gate: "UNBOUND" } },
     });
+    await rejectListing("buyer-1", { phase: "SETTLED" });
     await market.run("market-hold");
+    await expect(adapter.readResale(listing)).resolves.toMatchObject({ observation: { body: { phase: "BUY_HELD" } } });
     await expect(adapter.readResale({ ...listing, input: { ...listing.input, actor: "buyer-2" } })).resolves.toMatchObject({ kind: "REFUSED", error: "NOT_FOUND" });
     await expect(adapter.readResale({ query: list.query, input: next })).resolves.toMatchObject({ kind: "REFUSED", error: "READ_CURSOR_REFUSED" });
     await market.run("market-pay");
@@ -198,7 +200,7 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
         expect(await booking.run(next), next).toMatchObject({ kind: "CONFIRMED" });
       }
     }
-    const stale = observed<"list_open_listings">(await observer.readResale(list)).accepted_through;
+    const stale = observed<"list_open_listings">(await adapter.readResale(list)).accepted_through;
     expect(stale.journal_entries).toBe(extraClock ? 6 : 5);
     const outcome = await journey.run("market-accept");
     expect(outcome).toMatchObject({ kind: "UNKNOWN", requestId: trace_id });
@@ -216,17 +218,21 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     for (const selector of [{ operation_id: outcome.operationId }, { trace_id }]) {
       const input = { actor: FIXTURE_ACTOR, subject, ...selector, through: stale };
       for (const reader of [adapter, independentReader]) {
-        send.mockImplementationOnce((_url, init) => Promise.resolve(Response.json({
-          read_schema_version: "0.1", fixture_mode: "REFERENCE_IN_MEMORY",
-          query_digest: createHash("sha256").update(canonicalStringify({ query, input })).digest("hex"),
-          accepted_through: stale, body: { status: "ACCEPTED", retry_granted: false, receipt: firstReceipt },
-        }, { headers: echoIntegrationGateHeaders(init) })));
         const callCount = send.mock.calls.length;
-        await expect(reader.readResale({ query, input })).rejects.toMatchObject({ code: "GATE_STATUS" });
-        expect(send.mock.calls).toHaveLength(callCount + 1);
         await expect(reader.readResale({ query, input })).resolves.toMatchObject({ observation: unknown });
+        expect(send.mock.calls).toHaveLength(callCount + 1);
       }
     }
+    // The dispatching adapter can also spot a substituted acceptance through its own pre-write cut.
+    const staleTrace = { actor: FIXTURE_ACTOR, subject, trace_id, through: stale };
+    send.mockImplementationOnce((_url, init) => Promise.resolve(Response.json({
+      read_schema_version: "0.1", fixture_mode: "REFERENCE_IN_MEMORY",
+      query_digest: createHash("sha256").update(canonicalStringify({ query, input: staleTrace })).digest("hex"),
+      accepted_through: stale, body: { status: "ACCEPTED", retry_granted: false, receipt: firstReceipt },
+    }, { headers: echoIntegrationGateHeaders(init) })));
+    const callCount = send.mock.calls.length;
+    await expect(adapter.readResale({ query, input: staleTrace })).rejects.toMatchObject({ code: "GATE_STATUS" });
+    expect(send.mock.calls).toHaveLength(callCount + 1);
     for (const input of [
       { ...identity, through: empty },
       { ...identity, through: cut.accepted_through, actor: "wrong-actor" },
@@ -273,22 +279,31 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     expect(writes.map(([, init]) => JSON.parse(String(init?.body)).action)).toEqual(orderedActions);
   });
 
-  it("recovers a transfer through a same-source listing read after acceptance", async () => {
+  it.each([
+    { query: "get_right", input: { actor: "buyer-2", right_id: "issue-1" } },
+    { query: "get_presentation", input: { actor: "buyer-2", holder_role: "buyer-2", right_id: "issue-1", version: 2 } },
+    list,
+    { query: "get_listing", input: { actor: "buyer-2", listing_id: "list-1" } },
+  ] as const)("recovers a transfer through a covering $query cut", async read => {
     const base = await open();
     const adapter = new HttpProtocolAdapter(base);
     const journey = fixtureJourney(adapter);
     await through(journey, "market-pay");
     const outcome = await journey.run("market-accept");
     if (outcome?.kind !== "CONFIRMED") throw new Error("Expected a confirmed transfer");
-    const listing = observed<"get_listing">(await adapter.readResale({
-      query: "get_listing", input: { actor: "buyer-2", listing_id: "list-1" },
-    }));
+    const coveringCut = observed(await adapter.readResale(read)).accepted_through;
     const send = vi.fn(fetch);
     const independent = new HttpProtocolAdapter(base, send);
     await expect(independent.readResale({ query: "get_operation_recovery", input: {
-      actor: FIXTURE_ACTOR, subject, operation_id: outcome.operationId, through: listing.accepted_through,
-    } })).resolves.toMatchObject({ observation: { body: { status: "ACCEPTED", retry_granted: false } } });
-    expect(send).toHaveBeenCalledOnce();
+      actor: FIXTURE_ACTOR, subject, operation_id: outcome.operationId, through: coveringCut,
+    } })).resolves.toMatchObject({ kind: "FIXTURE_ONLY", observation: {
+      accepted_through: coveringCut, body: { status: "ACCEPTED", retry_granted: false, receipt: { applied: "accept_resale", duplicate: false } },
+    } });
+    expect(send).toHaveBeenCalledExactlyOnceWith(base + RESALE_READ_PATHS.get_operation_recovery, expect.objectContaining({
+      method: "POST", redirect: "manual",
+    }));
+    const [, init] = send.mock.calls[0];
+    expect(new Headers(init?.headers).has("Idempotency-Key")).toBe(false);
   });
 
   it("recovers the original operation ID after a second adapter dispatches the identical clock write", async () => {

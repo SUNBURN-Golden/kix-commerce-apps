@@ -29,7 +29,7 @@ Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fi
 | Active settlement | `/x-kix-contract-only/read/get_settlement` | `listing_id`, optional `minimum_watermark` | Authorized binding view. A null binding yields `404 NOT_FOUND`. The qualified `listing-A` binding yields `settle-resale`. |
 | Uncertain operation | `/x-kix-contract-only/read/get_operation_recovery` | `operation_id` or `trace_id`, `subject` with `action`, `field`, `id`, then `request_cut: true` or `through` | `CUT_AVAILABLE`, `ACCEPTED`, `UNKNOWN`, or HTTP 503 `CORE_BUSY`. Retry authority is zero. |
 
-A recovery read uses the original actor, operation ID or write trace, and subject. The caller can explicitly request a source cut and then read through that exact cut. A correlated `ACCEPTED` carries the first receipt as fixture evidence. The gate correlates operation IDs within the generation named by the cut. The adapter also checks the recorded write and receipt for a locally known trace. A cut from a prior gate generation or an ambiguous identity leaves the result `UNKNOWN`. The journey keeps its write fence and existing facts. Listed, payment observed, accepted/transferred, and settled remain separately observed facts. The SDK catalogue also contains local-call point queries. They retain their own envelopes and view types.
+A recovery read uses the original actor, operation ID or write trace, and subject. The caller can use any covering same-source read watermark or explicitly request a source cut. A correlated `ACCEPTED` carries the first receipt as fixture evidence. The gate correlates operation IDs within the generation named by the cut. The adapter also checks the recorded write and receipt for a locally known trace. A cut from a prior gate generation or an ambiguous identity leaves the result `UNKNOWN`. The journey keeps its write fence and existing facts. Listed, payment observed, accepted/transferred, and settled remain separately observed facts. The SDK catalogue also contains local-call point queries. They retain their own envelopes and view types.
 
 ## Still NOT_BOUND
 
@@ -231,6 +231,21 @@ Listing reads reject a mock settlement commit claim before transfer. The reviewe
 The focused browser run passed all 33 resale market cases. Its teardown reported the remaining full-suite matrix cells as incomplete because the run selected one test file.
 
 The prior published head `e8377cd` passed all 12 jobs. The working-tree fixes await hosted CI on their published revision. [Commerce apps CI run 47040112102](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47040112102)
+
+### Review fixes after `8b2eb83`
+
+Transfer recovery accepts a covering cut from any same-source read. The gate checks the signed watermark and absolute journal position. The adapter checks the echoed watermark, receipt shape and subject, and the lower bounds it can verify from the receipt or a locally tracked write. The live regression exercises recovery from a fresh adapter through cuts from `get_right`, `get_presentation`, `list_open_listings` and `get_listing`. Both original selectors still return `UNKNOWN` from the gate through a pre-transfer cut, including with an extra clock entry. [Producer handoff](../packages/protocol-adapter/vendor/commerce-journey/docs/status/COMMERCE_RESALE_READ_TRANSPORT.md)
+
+`get_listing` accepts the six pinned listing phases `LISTED`, `BUY_HELD`, `PAYMENT_NOTED`, `TRANSFERRED`, `CLOSED` and `CANCELLED`. A genuine `LISTED` reply with only its phase changed to `SETTLED` fails with `GATE_STATUS` after one exchange. Settlement is reported through its own fields and read route. [Pinned listing phases](https://github.com/SUNBURN-Golden/kix-protocol/blob/621f2e262ebb309e9c5534711a207007e3274aee/reference/booking_resale_admission/resale_fsm.py#L42)
+
+| Check | Local result |
+| --- | --- |
+| Reviewed loopback gate | All 3,374 adapter tests passed with `KIX_REQUIRE_GATE=1` on Node 24. The same command on Node 22 passed 3,372 tests and skipped the two Node 24 verifier executions. Both used Python 3.12 and the pinned Protocol checkout. |
+| Stub and static checks | On Node 22, 3,268 adapter, 1,784 web and six cold-shell tests passed with `KIX_REQUIRE_GATE=0`. Typechecks, lint, the import-cycle check, the dependency gate and both workspaces' coverage floors passed. |
+| Manifest and provenance | Both verifier layouts passed with SHA-256 `a3fe9d4a96ee4d27881423f88de104aa77e44000c14890e75662e76f7d205bbe`. All 42 `PIN_FACTS` digests and all 208 checksums in the evidence and PR body matched. The locked bindings matched `origin/main` byte for byte. |
+| Browser bundle | The build passed at 757,228 gzip bytes against the 802,884-byte cap. All nine browser budget tests passed. The browser asset scan found zero Node resale route or qualification markers. |
+
+All 12 hosted jobs succeeded at `8b2eb8383e1dbceab1b62ad54c5bdfa5f061dbbd`, including the stub and pinned live-gate jobs. Hosted CI for the working-tree fixes is pending publication. [Commerce apps CI run 47050062475](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47050062475)
 
 ## Vendored file checksums
 
