@@ -6,6 +6,7 @@ import manifestRaw from "../vendor/kix-sdk-0/compat/manifests/manifest.commerce-
 import sidecarRaw from "../vendor/kix-sdk-0/compat/manifests/manifest.commerce-resale-read-transport-1.json.sha256?raw";
 import profileRaw from "../vendor/kix-sdk-0/compat/profiles/commerce-resale-read-transport-1.profile.json?raw";
 import { canonicalStringify } from "#kix-sdk-0/jsonschema";
+import { FIXTURE_PAYMENT_REF } from "./commerce-fixture-fields.js";
 import { FSM_BASE_KEYS, FSM_COMMANDS } from "./commerce-journey-fixture.js";
 import { scanFsmReceipt, verifyFirstFsmReceipt, verifyFsmReceipt } from "./commerce-journey-receipts.js";
 import { OPENAPI_INTEGRATION_GATE_PIN, readPinnedIntegrationGateDocument } from "./integration-gate-pin.js";
@@ -16,7 +17,7 @@ import {
   type FixtureResaleRead, type ResaleReadInputs, type ResaleReadRequest, type ResaleReadResult, type ResaleReadWatermark,
 } from "./resale-market-reads.js";
 import { RESALE_READ_PATHS } from "./resale-read-paths.js";
-import { matchesReadSchema, parseReadInput, type Schema } from "./resale-read-schema.js";
+import { hasSurroundingWhitespace, matchesReadSchema, parseReadInput, type Schema } from "./resale-read-schema.js";
 import { requireSdkPin } from "./sdk-pin.js";
 import { sha256Hex } from "./sha256.js";
 import { ProtocolError } from "./types.js";
@@ -120,16 +121,19 @@ export class ResaleRecoveryAttempts {
   matches(input: Recovery, watermark: ResaleReadWatermark, receipt: Record<string, unknown>): boolean {
     const matchesSubject = (command: QualifiedCommand) => command.actor === input.actor &&
       command.action === input.subject.action && command.body[input.subject.field] === input.subject.id;
-    const attempt = this.attempts.find(({ trace, command }) => input.trace_id !== undefined
-      ? trace === input.trace_id
-      : command.operationId === input.operation_id && matchesSubject(command));
+    const cutPrecedesDispatch = ({ before }: ObservedWrite) => before?.generation === watermark.generation &&
+      before.journal_entries >= watermark.journal_entries;
+    if (input.trace_id === undefined) {
+      // A repeated operation ID can still recover an earlier adapter's first receipt.
+      // Only a locally confirmed first receipt ties that receipt to this dispatch.
+      return !this.attempts.some(attempt => attempt.command.operationId === input.operation_id &&
+        matchesSubject(attempt.command) && cutPrecedesDispatch(attempt) && attempt.receiptDigest !== undefined &&
+        attempt.receiptDigest === sha256Hex(canonicalStringify(receipt)));
+    }
+    const attempt = this.attempts.find(({ trace }) => trace === input.trace_id);
     if (attempt === undefined) return true;
-    const { step, command, before } = attempt;
-    // An acceptance adds an entry after every same-generation position seen before dispatch.
-    if (before && before.generation === watermark.generation && before.journal_entries >= watermark.journal_entries) return false;
-    // Operation IDs can be reused in a new generation. A local trace names one specific dispatch.
-    if (input.trace_id === undefined) return true;
-    if (!matchesSubject(command)) return false;
+    const { step, command } = attempt;
+    if (cutPrecedesDispatch(attempt) || !matchesSubject(command)) return false;
     try {
       verifyFsmReceipt(receipt, step, command.action, command.body, command.expectation);
       return attempt.receiptDigest === undefined || attempt.receiptDigest === sha256Hex(canonicalStringify(receipt));
@@ -148,12 +152,17 @@ function recoverableSource(subject: Recovery["subject"]) {
 
 function validListingFacts(listing: Record<string, unknown>): boolean {
   const transferred = listing.phase === "TRANSFERRED" || listing.phase === "CLOSED";
+  const paid = listing.phase === "PAYMENT_NOTED" || transferred;
+  const { payment_ref: paymentReference, transfer_id: transferId } = listing;
+  const validPaymentReference = typeof paymentReference === "string" && FIXTURE_PAYMENT_REF.test(paymentReference);
   const unbound = listing.settlement_id === null;
   const committed = listing.settlement_gate === "MOCK_COMMIT_OBSERVED";
   if (listing.ownership_transferred !== transferred || unbound !== (listing.settlement_gate === "UNBOUND") ||
       listing.mock_settlement_commit_observed !== committed) return false;
-  if (!transferred) return true;
-  return listing.payment_ref !== null && listing.transfer_id !== null &&
+  if (paid ? !validPaymentReference : paymentReference !== null) return false;
+  if (!transferred) return transferId === null;
+  return typeof transferId === "string" && transferId.length > 0 && [...transferId].length <= 100 &&
+    !hasSurroundingWhitespace(transferId) &&
     typeof listing.version === "number" && listing.version_after === listing.version + 1 &&
     committed === !unbound;
 }
@@ -164,10 +173,26 @@ function cutCoversSubject(watermark: ResaleReadWatermark, view: Record<string, u
   return typeof count === "number" && count > 0 && count <= watermark.journal_entries;
 }
 
-function validRecoveredTransfer(receipt: Record<string, unknown>, listing: Record<string, unknown>, transferId: string): boolean {
+function transferFitsCut(listing: Record<string, unknown>, transferId: string, time: number, journalEntries: number): boolean {
+  const listingId = listing.listing_id;
+  // Adoption, listing, payment and transfer each added a resale journal entry.
+  const requiredSubjects = [listing.right_id, listingId, listingId, transferId];
+  if (listing.settlement_id !== null) requiredSubjects.push(listingId);
+  if (time > 0) requiredSubjects.push("clock");
+  if (journalEntries > requiredSubjects.length) return true;
+
+  // At the minimum journal size there are no other entries, such as a buyer hold.
+  // Adoption and clock entries only count toward the listing if their IDs coincide.
+  const listingEntries = requiredSubjects.filter(id => id === listingId || id === transferId).length;
+  return journalEntries === requiredSubjects.length && listing.accepted_entries === listingEntries;
+}
+
+function validRecoveredTransfer(receipt: Record<string, unknown>, listing: Record<string, unknown>, transferId: string,
+  time: number, journalEntries: number): boolean {
   const { evidence } = receipt;
   if (listing.phase !== "TRANSFERRED" || !isRecord(evidence) || evidence.currency !== listing.currency ||
-      ![evidence.seller_due, evidence.organizer_due, evidence.platform_due].every(value => Number.isSafeInteger(value))) return false;
+      ![evidence.seller_due, evidence.organizer_due, evidence.platform_due].every(value => Number.isSafeInteger(value)) ||
+      !transferFitsCut(listing, transferId, time, journalEntries)) return false;
   try {
     verifyFirstFsmReceipt(receipt, "resale_accept_resale", { transfer_id: transferId });
     return true;
@@ -215,7 +240,7 @@ function validRecovery(pin: GateDocument, input: Recovery, watermark: ResaleRead
   }
   if (!isRecord(listing) || !matchesReadSchema(listing, schemas.FixtureListing, schemas) ||
       listing.right_id !== right.right_id || !validListingFacts(listing) || !cutCoversSubject(watermark, listing)) return false;
-  if (field === "transfer_id") return validRecoveredTransfer(receipt, listing, id);
+  if (field === "transfer_id") return validRecoveredTransfer(receipt, listing, id, time, watermark.journal_entries);
   // A released hold ID is absent from the post-write listing. The gate correlates it in the request digest.
   return listing[field] === id || (op === "release_hold" && listing[field] === null);
 }

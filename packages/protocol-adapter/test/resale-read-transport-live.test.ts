@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { canonicalStringify } from "#kix-sdk-0/jsonschema";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { FIXTURE_ACTOR } from "../src/commerce-journey-command.js";
+import { CommerceJourney } from "../src/commerce-journey.js";
 import { echoIntegrationGateHeaders, HttpProtocolAdapter } from "../src/http-adapter.js";
 import type { FixtureResaleRead, ResaleReadBodies, ResaleReadResult, ResaleReadWatermark } from "../src/resale-market-reads.js";
 import { ResaleJourney } from "../src/resale-journey.js";
@@ -60,6 +61,18 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     } } })).resolves.toMatchObject({ kind: "REFUSED", status: 422, error: "READ_WATERMARK_UNMET" });
 
     const listing = { query: "get_listing", input: { actor: "buyer-1", listing_id: "list-1" } } as const;
+    async function rejectListing(actor: string, contradiction: Record<string, unknown>) {
+      send.mockImplementationOnce(async (url, init) => {
+        const response = await fetch(url, init);
+        expect(response.status).toBe(200);
+        const envelope = await response.json();
+        return Response.json({ ...envelope, body: { ...envelope.body, ...contradiction } }, { headers: echoIntegrationGateHeaders(init) });
+      });
+      const callCount = send.mock.calls.length;
+      await expect(adapter.readResale({ ...listing, input: { ...listing.input, actor } }))
+        .rejects.toMatchObject({ code: "GATE_STATUS" });
+      expect(send.mock.calls).toHaveLength(callCount + 1);
+    }
     await expect(adapter.readResale(listing)).resolves.toMatchObject({
       observation: { body: { phase: "LISTED", payment_ref: null, ownership_transferred: false, settlement_id: null, settlement_gate: "UNBOUND" } },
     });
@@ -70,6 +83,7 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     await expect(adapter.readResale(listing)).resolves.toMatchObject({
       observation: { body: { phase: "PAYMENT_NOTED", payment_ref: "cd".repeat(32), ownership_transferred: false } },
     });
+    for (const payment_ref of [null, "", "CD".repeat(32)]) await rejectListing("buyer-1", { payment_ref });
     await market.run("market-accept");
     await expect(adapter.readResale({ ...listing, input: { ...listing.input, actor: "buyer-2" } })).resolves.toMatchObject({
       observation: { body: { phase: "TRANSFERRED", ownership_transferred: true, settlement_id: null, settlement_gate: "UNBOUND" } },
@@ -79,19 +93,13 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
       { actor: "buyer-1", contradiction: { ownership_transferred: false } },
       { actor: "buyer-2", contradiction: { transfer_id: null } },
       { actor: "buyer-2", contradiction: { payment_ref: null } },
+      { actor: "buyer-2", contradiction: { payment_ref: "", transfer_id: "" } },
+      { actor: "buyer-2", contradiction: { transfer_id: "" } },
+      { actor: "buyer-2", contradiction: { transfer_id: " transfer-1" } },
+      { actor: "buyer-2", contradiction: { transfer_id: "x".repeat(101) } },
       { actor: "buyer-2", contradiction: { phase: "CLOSED", terminal: true, transfer_id: null, payment_ref: null } },
       { actor: "buyer-2", contradiction: { version_after: 1 } },
-    ]) {
-      send.mockImplementationOnce(async (url, init) => {
-        const response = await fetch(url, init);
-        const envelope = await response.json();
-        return Response.json({ ...envelope, body: { ...envelope.body, ...contradiction } }, { headers: echoIntegrationGateHeaders(init) });
-      });
-      const callCount = send.mock.calls.length;
-      await expect(adapter.readResale({ ...listing, input: { ...listing.input, actor } }))
-        .rejects.toMatchObject({ code: "GATE_STATUS" });
-      expect(send.mock.calls).toHaveLength(callCount + 1);
-    }
+    ]) await rejectListing(actor, contradiction);
     const point = { actor: "buyer-2", right_id: "issue-1" };
     await expect(adapter.readResale({ query: "get_right", input: point })).resolves.toMatchObject({
       observation: { body: { right: { holder_role: "buyer-2", version: 2, listing_id: null }, ticket: { active_listing_id: null } } },
@@ -167,10 +175,11 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     });
     const adapter = new HttpProtocolAdapter(base, send);
     const journey = fixtureJourney(adapter);
-    const empty = observed<"list_open_listings">(await adapter.readResale(list)).accepted_through;
+    const observer = new HttpProtocolAdapter(base);
+    const empty = observed<"list_open_listings">(await observer.readResale(list)).accepted_through;
     expect(empty.journal_entries).toBe(0);
     await through(journey, "market-pay");
-    const stale = observed<"list_open_listings">(await adapter.readResale(list)).accepted_through;
+    const stale = observed<"list_open_listings">(await observer.readResale(list)).accepted_through;
     expect(stale.journal_entries).toBe(5);
     const outcome = await journey.run("market-accept");
     expect(outcome).toMatchObject({ kind: "UNKNOWN", requestId: trace_id });
@@ -184,17 +193,20 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
       generation: stale.generation, journal_entries: 6, logical_time_ms: stale.logical_time_ms,
     });
     expect(firstReceipt).toMatchObject({ logical_time_ms: stale.logical_time_ms, listing: { accepted_entries: 4 } });
+    const independentReader = new HttpProtocolAdapter(base, send);
     for (const selector of [{ operation_id: outcome.operationId }, { trace_id }]) {
       const input = { actor: FIXTURE_ACTOR, subject, ...selector, through: stale };
-      send.mockImplementationOnce((_url, init) => Promise.resolve(Response.json({
-        read_schema_version: "0.1", fixture_mode: "REFERENCE_IN_MEMORY",
-        query_digest: createHash("sha256").update(canonicalStringify({ query, input })).digest("hex"),
-        accepted_through: stale, body: { status: "ACCEPTED", retry_granted: false, receipt: firstReceipt },
-      }, { headers: echoIntegrationGateHeaders(init) })));
-      const callCount = send.mock.calls.length;
-      await expect(adapter.readResale({ query, input })).rejects.toMatchObject({ code: "GATE_STATUS" });
-      expect(send.mock.calls).toHaveLength(callCount + 1);
-      await expect(adapter.readResale({ query, input })).resolves.toMatchObject({ observation: unknown });
+      for (const reader of [adapter, independentReader]) {
+        send.mockImplementationOnce((_url, init) => Promise.resolve(Response.json({
+          read_schema_version: "0.1", fixture_mode: "REFERENCE_IN_MEMORY",
+          query_digest: createHash("sha256").update(canonicalStringify({ query, input })).digest("hex"),
+          accepted_through: stale, body: { status: "ACCEPTED", retry_granted: false, receipt: firstReceipt },
+        }, { headers: echoIntegrationGateHeaders(init) })));
+        const callCount = send.mock.calls.length;
+        await expect(reader.readResale({ query, input })).rejects.toMatchObject({ code: "GATE_STATUS" });
+        expect(send.mock.calls).toHaveLength(callCount + 1);
+        await expect(reader.readResale({ query, input })).resolves.toMatchObject({ observation: unknown });
+      }
     }
     for (const input of [
       { ...identity, through: empty },
@@ -203,7 +215,7 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
       { ...identity, through: cut.accepted_through, operation_id: "wrong-operation" },
     ]) await expect(adapter.readResale({ query, input })).resolves.toMatchObject({ observation: unknown });
     for (const selector of [{ operation_id: outcome.operationId }, { trace_id }]) {
-      const accepted = observed<typeof query>(await adapter.readResale({
+      const accepted = observed<typeof query>(await independentReader.readResale({
         query, input: { actor: FIXTURE_ACTOR, subject, ...selector, through: cut.accepted_through },
       }));
       expect(accepted.accepted_through).toEqual(cut.accepted_through);
@@ -240,6 +252,49 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     expect(journey.state()).toEqual(frozen);
     const writes = send.mock.calls.filter(([url]) => String(url).endsWith("/local-call"));
     expect(writes.map(([, init]) => JSON.parse(String(init?.body)).action)).toEqual(orderedActions);
+  });
+
+  it("recovers the original operation ID after a second adapter dispatches the identical clock write", async () => {
+    const base = await open();
+    const clock = { operationId: "shared-clock", idempotencyKey: "shared-clock-key" };
+    const mint = (prefix: string) => (step: string) => step === "resale-clock"
+      ? clock : { operationId: `${prefix}-${step}`, idempotencyKey: `${prefix}-key-${step}` };
+    const original = new HttpProtocolAdapter(base);
+    await through(new ResaleJourney(original, mint("market")), "resale-clock");
+
+    const query = "get_operation_recovery";
+    const input = { actor: FIXTURE_ACTOR, operation_id: clock.operationId,
+      subject: { action: "resale_set_clock", field: "subject_id", id: "clock" } };
+    const send = vi.fn<typeof fetch>(fetch);
+    const second = new HttpProtocolAdapter(base, send);
+    const { accepted_through: cut } = observed<typeof query>(await second.readResale({ query, input: { ...input, request_cut: true } }));
+    expect(cut.journal_entries).toBe(1);
+    const request = { query, input: { ...input, through: cut } } as const;
+    const first = observed<typeof query>(await original.readResale(request));
+    expect(first.body).toMatchObject({ status: "ACCEPTED", retry_granted: false, receipt: { applied: "set_clock", duplicate: false } });
+
+    const journey = new CommerceJourney("resale", second, mint("booking"));
+    while (journey.state().next !== "resale-clock") {
+      const next = journey.state().next;
+      if (!next) throw new Error("Missing qualified clock setup");
+      expect(await journey.run(next), next).toMatchObject({ kind: "CONFIRMED" });
+    }
+    let duplicateTrace: string | null = null;
+    send.mockImplementationOnce(async (url, init) => {
+      const response = await fetch(url, init);
+      duplicateTrace = new Headers(init?.headers).get("X-Request-Id");
+      expect(await response.clone().json()).toMatchObject({ duplicate: true, applied: null });
+      return response;
+    });
+    await expect(journey.run("resale-clock")).resolves.toMatchObject({ kind: "UNKNOWN", code: "INVALID_FSM_RECEIPT" });
+    if (!duplicateTrace) throw new Error("Missing duplicate write trace");
+
+    const callCount = send.mock.calls.length;
+    expect(observed<typeof query>(await second.readResale(request))).toEqual(first);
+    expect(send.mock.calls).toHaveLength(callCount + 1);
+    await expect(second.readResale({
+      query, input: { actor: input.actor, subject: input.subject, trace_id: duplicateTrace, through: cut },
+    })).resolves.toMatchObject({ observation: unknown });
   });
 
   it("recovers a reused operation ID through a fresh cut after restarting the gate on the same port", async () => {

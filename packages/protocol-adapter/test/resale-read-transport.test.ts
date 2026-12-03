@@ -97,9 +97,10 @@ describe("resale read qualification and exchange", () => {
     const first = attempts.begin(step, command);
     first.dispatch("first-trace");
     expect(attempts.matches({ ...input, through: watermark }, watermark, receipt)).toBe(false);
-    expect(attempts.matches({ ...byOperation, through: watermark }, watermark, receipt)).toBe(false);
+    expect(attempts.matches({ ...byOperation, through: watermark }, watermark, receipt)).toBe(true);
     expect(attempts.matches(input, coveringCut, receipt)).toBe(true);
     first.confirmed(receipt);
+    expect(attempts.matches({ ...byOperation, through: watermark }, watermark, receipt)).toBe(false);
     expect(attempts.matches(input, coveringCut, receipt)).toBe(true);
     expect(attempts.matches(input, coveringCut, { ...receipt, duplicate: true })).toBe(false);
     expect(attempts.matches(input, coveringCut, { ...receipt, role_authenticated: true })).toBe(false);

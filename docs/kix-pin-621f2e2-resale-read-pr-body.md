@@ -17,6 +17,8 @@ Review round 4 rejects recovery cuts below the receipt's journal or clock bounds
 
 Review round 5 rejects an `ACCEPTED` reply through a cut observed before the tracked write in the same gate generation. Listing reads require payment and transfer references, the version advance, and consistent settlement facts before granting transferred-holder visibility.
 
+Review round 6 preserves the original operation-ID receipt after an identical dispatch from a second adapter. Transfer recovery independently checks the minimum journal size implied by the receipt and rejects the historical five-entry cut for the sixth-entry transfer. Listing reads require a valid fixture payment reference in paid phases and a valid transfer ID before granting transferred-holder visibility.
+
 ## Bound reads (FIXTURE_ONLY)
 
 Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fixture `actor`. The gate is in memory.
@@ -30,7 +32,7 @@ Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fi
 | Active settlement | `/x-kix-contract-only/read/get_settlement` | `listing_id`, optional `minimum_watermark` | Authorized binding view. A null binding yields `404 NOT_FOUND`. The qualified `listing-A` binding yields `settle-resale`. |
 | Uncertain operation | `/x-kix-contract-only/read/get_operation_recovery` | `operation_id` or `trace_id`, `subject` with `action`, `field`, `id`, then `request_cut: true` or `through` | `CUT_AVAILABLE`, `ACCEPTED`, `UNKNOWN`, or HTTP 503 `CORE_BUSY`. Retry authority is zero. |
 
-A recovery read uses the original actor, operation ID or write trace, and subject. The caller can explicitly request a source cut and then read through that exact cut. A correlated `ACCEPTED` carries the first receipt as fixture evidence. Identical dispatches preserve recovery for the original operation ID. Conflicting dispatch identities fail local correlation when both are known. The journey keeps its write fence and existing facts. Listed, payment observed, accepted/transferred, and settled remain separately observed facts. The SDK catalogue also contains local-call point queries. They retain their own envelopes and view types.
+A recovery read uses the original actor, operation ID or write trace, and subject. The caller can explicitly request a source cut and then read through that exact cut. A correlated `ACCEPTED` carries the first receipt as fixture evidence. The gate fences conflicting identity reuse and checks the absolute receipt position. The adapter checks receipt consistency and correlates locally tracked traces. The journey keeps its write fence and existing facts. Listed, payment observed, accepted/transferred, and settled remain separately observed facts. The SDK catalogue also contains local-call point queries. They retain their own envelopes and view types.
 
 ## Still NOT_BOUND
 

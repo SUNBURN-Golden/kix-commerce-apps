@@ -67,7 +67,7 @@ export function matchesReadSchema(value: unknown, schema: Schema, components: Re
   return true;
 }
 
-function hasSurroundingWhitespace(id: string): boolean {
+export function hasSurroundingWhitespace(id: string): boolean {
   const first = id.charCodeAt(0);
   const last = id.charCodeAt(id.length - 1);
   // The producer's str.strip() also treats the four C0 separators as whitespace.
