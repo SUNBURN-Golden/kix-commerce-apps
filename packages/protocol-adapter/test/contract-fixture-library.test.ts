@@ -25,6 +25,7 @@ import {
   FIXTURE_CATALOGUE_VERSION,
   FIXTURE_CLASSES,
   FIXTURE_NEVER_SUCCESS_ACTIONS,
+  FIXTURE_V2_TUPLE_LITERALS,
   FIXTURE_RULING,
   FIXTURE_TUPLE_KEY,
   FIXTURE_TUPLE_LITERALS,
@@ -54,8 +55,9 @@ function resultKeys(outcome: { kind: string; receipt?: Record<string, unknown> }
 }
 
 describe("contract fixture catalogue", () => {
-  it("binds version 2 to the live pin tuple and consumed SDK", () => {
-    expect(FIXTURE_CATALOGUE_VERSION).toBe("2");
+  it("binds version 3 to the live pin tuple and consumed SDK", () => {
+    expect(FIXTURE_CATALOGUE_VERSION).toBe("3");
+    expect(FIXTURE_V2_TUPLE_LITERALS.pinnedActions).toHaveLength(84);
     expect(FIXTURE_RULING).toBe("M2 + H1 — 준태님 ruling 2026-10-08 18:26 KST, relayed by KIX Commerce");
     expect(() => assertCatalogueBound()).not.toThrow();
     expect(liveTupleKey()).toBe(FIXTURE_TUPLE_KEY);

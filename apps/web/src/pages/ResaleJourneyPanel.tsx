@@ -7,7 +7,9 @@ import { useT } from "../i18n/desk-context";
 import { messages } from "../i18n/messages/resale-market";
 import { MarketJourneySession } from "../resale-journey-session";
 import { pageSessionStore } from "../session-store";
-import { MarketReadBoundary } from "./ResaleMarketPanels";
+import { FIXTURE_ACTOR } from "../../../../packages/protocol-adapter/src/commerce-journey-command";
+import type { FixtureResaleRead, ResaleReadRequest } from "../../../../packages/protocol-adapter/src/resale-market-reads";
+import { ResaleFixtureReads } from "./ResaleFixtureReads";
 
 let active: MarketJourneySession | undefined;
 function current() {
@@ -39,6 +41,21 @@ export function ResaleJourneyPanel({ session = current() }) {
   const settlement = facts.acceptedTransferred.state === "TRANSFERRED" ? facts.acceptedTransferred.proof : facts.listed.state === "LISTED" ? facts.listed.proof : null;
   const listing = MARKET_FIXTURE["market-list"][1];
   const example = SETTLEMENT_EXAMPLE;
+  const organizer = MARKET_FIXTURE["market-show"][1].organizer_role;
+  const transferred = facts.acceptedTransferred.state === "TRANSFERRED";
+  const actor = transferred ? listing.recipient_role : listing.seller_role;
+  const requests: ResaleReadRequest<FixtureResaleRead>[] = [
+    { query: "get_listing", input: { actor, listing_id: listing.listing_id } },
+    { query: "get_right", input: { actor, right_id: listing.right_id } },
+    { query: "get_presentation", input: { actor, right_id: listing.right_id, version: listing.version, holder_role: listing.seller_role } },
+    { query: "get_settlement", input: { actor: organizer, listing_id: listing.listing_id } },
+  ];
+  const attempt = intent ?? last;
+  if (attempt?.step === "market-accept") {
+    const [action, subject] = MARKET_FIXTURE["market-accept"];
+    requests.push({ query: "get_operation_recovery", input: { actor: FIXTURE_ACTOR, operation_id: attempt.operationId,
+      subject: { action, field: "transfer_id", id: subject.transfer_id }, request_cut: true } });
+  }
   return <section className="panel" aria-labelledby="market-journey-title">
     <h3 id="market-journey-title">{t("market.journey")}</h3>
     <p>{t("market.fixture")} · {listing.right_id} / {listing.listing_id}</p>
@@ -60,10 +77,9 @@ export function ResaleJourneyPanel({ session = current() }) {
       }}>{t("market.sendStep")}</ConnectivityWriteButton></div> :
       <div className="actions">{[intent?.step ?? next, history ? undefined : cancel].map(step => step && <button key={step} type="button" data-market-step={step}
         disabled={blocked} onClick={() => setReview(step)}>{t(`market.${step}`)}</button>)}</div>}
-    <MarketReadBoundary queries={["get_right", "get_presentation", "operation recovery"]} />
+    <ResaleFixtureReads key={session.version()} requests={requests} />
     <h4>{t("market.settled")}</h4>
     <p>{listing.listing_id} · {settlement?.["listing.settlement_gate"] ?? facts.settled.state}</p>
-    <MarketReadBoundary queries={["get_settlement"]} />
     <p>{t("market.reference")} · {example.settlement_id} · {example.phase} · {example.provenance} · {t("market.funds", { value: String(example.funds_executed) })}</p>
     <p>{PARTIAL_REFUND_EXAMPLE.claim_id} · {t("market.b5")} · {PARTIAL_REFUND_EXAMPLE.refund_bearer_policy}</p>
   </section>;

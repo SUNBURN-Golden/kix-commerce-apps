@@ -50,7 +50,10 @@ describe("pinned commerce fixture in the stub browser", () => {
       expect(await panel.innerText()).toContain("NOT_BOUND");
       expect(await panel.innerText()).toContain(locale === "en" ? "browser HTTP writes unavailable" : "브라우저 HTTP 쓰기 불가");
       expect(await panel.innerText()).toContain("BOOTSTRAP bootstrap-1");
-      expect(await panel.innerText()).toContain("BOOTSTRAP bootstrap-2");
+      expect(await panel.innerText()).toContain("SEMANTIC_CONFORMANCE read-model-reference-1");
+      expect(await panel.innerText()).toContain(locale === "en" ?
+        "commerce-resale-read-transport-1 · six Node loopback resale reads FIXTURE_ONLY · seven product reads NOT_BOUND" :
+        "commerce-resale-read-transport-1 · Node 루프백 재판매 조회 6개 FIXTURE_ONLY · 상품 조회 7개 NOT_BOUND");
       await suite.pass(page, `handoff.fixture-limits.${locale}`);
     } finally { await page.close(); }
   });

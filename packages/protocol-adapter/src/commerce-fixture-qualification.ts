@@ -15,7 +15,7 @@ const FIXTURE_MANIFEST_SHA256 = "76ea72c6249ec0f90cb426dfbb8efda8308610f79c4f0ac
 // The test derives this commitment independently from the pinned semantic
 // manifest's qualification table and vectors. It covers every allowed prior
 // step and fixture body, including the two market cancellation states.
-export const QUALIFIED_FIXTURE_SHA256 = "a08ba08768a9f522a077f0298c41f127dba8d73fc5269bac1584f403d00de0ca";
+export const QUALIFIED_FIXTURE_SHA256 = "4ab051b324255ac8276c3554ae84856d0792db28a6571f251c77146dbdbcfb5f";
 
 function fixtureBody(context: FixtureContext, step: CommerceJourneyCall["step"]) {
   const [action, template] = fixtureTemplate(step);

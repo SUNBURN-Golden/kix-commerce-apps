@@ -256,11 +256,15 @@ function HandoffBody({
         <ul>{FIXTURE_HANDOFF.journeys.map(({ name, route }) => (
           <li key={name}><code>{name}</code> · <code>{route}</code></li>
         ))}</ul>
-        <p>{t("merge.fixtureTransport", { reads: FIXTURE_HANDOFF.reads })}</p>
+        <p>{t("merge.fixtureTransport", { reads: FIXTURE_HANDOFF.bookingReads })}</p>
         <p>{t("merge.fixtureGrant", {
           kind: FIXTURE_HANDOFF.profileKind, revision: FIXTURE_HANDOFF.profileRevision,
           source: FIXTURE_HANDOFF.sourceCommit.slice(0, 12), authentication: FIXTURE_HANDOFF.sourceAuthentication,
           gate: FIXTURE_HANDOFF.gateMergeSha.slice(0, 12),
+        })}</p>
+        <p>{t("merge.resaleReads", {
+          profile: FIXTURE_HANDOFF.resaleReadProfile, reads: FIXTURE_HANDOFF.resaleReads,
+          product: FIXTURE_HANDOFF.resaleProductReads,
         })}</p>
       </section>
 
@@ -378,7 +382,8 @@ function HandoffBody({
         <p>
           {t("s187")}{" "}{deskText(t, HANDOFF_PINS.contractOpenApiSha256.slice(0, 12))} {t("s3s")}{" "}{deskText(t, HANDOFF_PINS.gateOpenApiSha256.slice(0, 12))}{t("ssn")}{" "}{deskText(t, HANDOFF_PINS.protocolMergeSha.slice(0, 12))}.
         </p>
-        <p>{t("merge.activeBootstrap", {
+        <p>{t("merge.activeSdk", {
+          kind: HANDOFF_PINS.profileKind, grants: HANDOFF_PINS.grants,
           revision: HANDOFF_PINS.profileRevision, catalogue: HANDOFF_PINS.sdkDigest.slice(0, 12),
           manifest: HANDOFF_PINS.manifestDigest.slice(0, 12),
         })}</p>

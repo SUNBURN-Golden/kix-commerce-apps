@@ -1,6 +1,6 @@
-import { KIX_SDK_0_CONSUMPTION_DIGESTS } from "./sdk-consumption-tuple.js";
-import { OPENAPI_INTEGRATION_GATE_PIN } from "./integration-gate-pin.js";
-import { OPENAPI_CONTRACT_PIN, PINNED_ACTIONS, PINNED_PROTOCOL_DOMAIN } from "./openapi-contract-pin.js";
+import { KIX_SDK_0_CONSUMPTION_DIGESTS } from "./pin-display.js";
+import { OPENAPI_INTEGRATION_GATE_DISPLAY as OPENAPI_INTEGRATION_GATE_PIN } from "./pin-display.js";
+import { OPENAPI_CONTRACT_DISPLAY as OPENAPI_CONTRACT_PIN, FIXTURE_ACTION_NAMES as PINNED_ACTIONS, PINNED_PROTOCOL_DOMAIN } from "./pin-display.js";
 import { isRecord } from "./record.js";
 import { sha256Hex } from "./sha256.js";
 import { ProtocolError } from "./types.js";
@@ -75,7 +75,7 @@ export type DiscoveryRowStatus = (typeof DISCOVERY_ROW_STATUSES)[number];
  * The pin tuple this read is recorded against. The same producer-change rule
  * applies: a catalogue or gate change moves both OpenAPI pins, PINNED_ACTIONS,
  * the CI gate SHA, protocolMergeSha, and the SDK/manifest/vector tuple
- * together. The app already consumes the p-sdk-0 BOOTSTRAP tuple.
+ * together. The app consumes the read-model-reference-1 catalogue tuple.
  */
 export interface DiscoveryReadTuple {
   contractOpenApiSha256: string;
@@ -93,17 +93,17 @@ export interface DiscoveryReadTuple {
 }
 
 export const DISCOVERY_READ_TUPLE_LITERALS: DiscoveryReadTuple = {
-  contractOpenApiSha256: "2248ff67aa0f43cb98bdd492f63b36fce64c53def6a403a97a7987a128b2d2dc",
+  contractOpenApiSha256: "768aabd8e756d789a20d7b2fb65c20076017eadc8e8dfafe0b9d13ef7ae7f77d",
   contractInfoVersion: "0.3-rc1+sha256:ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
-  contractMainSha: "4472b0fb64d377d97fd2993673a4485459986606",
-  gateOpenApiSha256: "d05beb48c234b924af086b886ce9bb524dc34407ad2e4a57f1e8af84255820f6",
-  protocolMergeSha: "4472b0fb64d377d97fd2993673a4485459986606",
-  protocolFeatureSha: "f678040e9de475aaa42602b85c2adcb120cf83ef",
+  contractMainSha: "621f2e262ebb309e9c5534711a207007e3274aee",
+  gateOpenApiSha256: "47bd95d249019adfe6cd04ccb52fd751e3279e5fa0fff658f1b8fd1bb66e3dbc",
+  protocolMergeSha: "621f2e262ebb309e9c5534711a207007e3274aee",
+  protocolFeatureSha: "1969dd00b42feb8b6ab8b0c0c66d1a543ecc8dec",
   sourceProtocolContractSha256: "ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
   domain: "kix:fixture:lifecycle:0.3",
   pinnedActions: PINNED_ACTIONS,
-  sdkDigest: "3162d47c51ffad755f80086850bbcbb7ae4a846c4df47ffa57b0e44f9eced0b5",
-  manifestDigest: "eec1750532d319ea06d8ae61bafa77316067088a84a9b70d20a1f6966dfba1e0",
+  sdkDigest: "65cef827fa82b137e46b66f4302f2673f512ec26484910cf5de9d9f65f387b9a",
+  manifestDigest: "3b4b8dafb0c9339f4a4e82866b1fb79d55fa61d4e73b0f9923a0e13aef6b2da8",
   vectorDigest: "canonical-encoding:3446c13847bb153df06c1d5d3b7f09cd3b1648ac10bb0cc76d7b65c7014e99c2 mixed-input:9e2441ddefc22a2f8c7be230436620908b735b128b9445b7a5a916e4d86a2e19",
 };
 

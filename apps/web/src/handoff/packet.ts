@@ -54,7 +54,9 @@ export const HANDOFF_PINS = {
   gateOpenApiSha256: OPENAPI_INTEGRATION_GATE_PIN.openApiFileSha256,
   protocolMergeSha: OPENAPI_INTEGRATION_GATE_PIN.protocolMergeSha,
   ...KIX_SDK_0_CONSUMPTION_DIGESTS,
+  profileKind: KIX_SDK_0_PIN.profileKind,
   profileRevision: KIX_SDK_0_PIN.profileRevision,
+  grants: KIX_SDK_0_PIN.grants,
   consumedProducerChange: true,
 } as const;
 
@@ -342,7 +344,10 @@ export const FIXTURE_HANDOFF = {
   browserStub: true,
   nodeLoopback: true,
   browserHttp: false,
-  reads: "NOT_BOUND",
+  bookingReads: "NOT_BOUND",
+  resaleReadProfile: "commerce-resale-read-transport-1",
+  resaleReads: "FIXTURE_ONLY",
+  resaleProductReads: "NOT_BOUND",
   productionEndpoint: false,
   protocolTruth: false,
   productionConformance: false,

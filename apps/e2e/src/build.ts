@@ -58,9 +58,7 @@ async function buildApp(withFaults: boolean, gallery = false): Promise<BuiltApp>
       mode: "production",
       define: gallery ? { "import.meta.env.DEV": "true" } : undefined,
       logLevel: "warn",
-      // Replace only the two app factory imports, avoiding the existing package alias
-      // entirely. The fixture's relative original import resolves to the same canonical
-      // packages/protocol-adapter/src/index.ts as the unchanged app alias.
+      // Replace only the two app imports. The fault fixture wraps the browser-safe factories.
       plugins: withFaults ? [{
         name: "test-only-read-port-fault",
         enforce: "pre",

@@ -20,3 +20,6 @@ export function useResaleMarket(input: ResaleMarketRead) {
   }, [key]);
   return { state, controller: marketController, actions: marketActions };
 }
+
+/** Fixture subjects are separate from the product controller's search and product IDs. */
+export const readMarketFixture = protocol.readResale.bind(protocol);

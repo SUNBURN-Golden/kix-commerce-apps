@@ -10,6 +10,8 @@ import { AsyncState } from "../components/AsyncState";
 import { useMarketReadState } from "../shell/market-read-state";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
+import { FIXTURE_ACTOR } from "../../../../packages/protocol-adapter/src/commerce-journey-command";
+import { ResaleFixtureReads } from "./ResaleFixtureReads";
 import { ResaleJourneySection } from "./ResaleJourneyPanel";
 import { MarketReadBoundary, MarketArt, MarketNotice, MarketReadStatus, ProductPanels } from "./ResaleMarketPanels";
 export function ResaleMarketPage() {
@@ -33,7 +35,8 @@ export function ResaleMarketPage() {
       <button type="submit">{t("market.searchButton")}</button>
     </ValidatedForm>
     <MarketReadStatus market={market} input={{ kind: "list", query, page }} list />
-    <MarketReadBoundary queries={["product search", "list_open_listings"]} />
+    <MarketReadBoundary queries={["product search"]} />
+    <ResaleFixtureReads key={visitKey} requests={[{ query: "list_open_listings", input: { actor: FIXTURE_ACTOR, limit: 20 } }]} />
     <Link to={`/resale/market/demo-001${view.search}`} state={{ marketFixture: true }}>{t("market.journey")}</Link>
     {list?.products.length === 0 ? <AsyncState label={t("market.title")} kind="empty"><p>{t("market.empty")}</p></AsyncState> : null}
     <div role="status" aria-busy={state.readState === "loading"}><ul className="market-grid">{list?.products.map(p => <li key={p.productId}><Link data-market-product-id={p.productId} onClick={e => focus.open(e, p.productId)} className="market-card" to={`/resale/market/${encodeURIComponent(p.productId)}${view.search}`}><MarketArt artwork={p.artworkKey} /><h3>{t(p.nameKey)}</h3><p>{t(p.descriptionKey)}</p><p className="muted"><SafeText value={p.productId} /></p></Link></li>)}</ul></div>
@@ -55,7 +58,7 @@ export function ResaleProductPage() {
     <Link data-market-return onClick={focus.returnToList} to={`/resale/market${view.search}`}>{t("market.title")}</Link>
     <MarketReadStatus market={market} input={{ kind: "detail", productId }} />
     {market.state.readState === "empty" ? <AsyncState label={t("market.title")} kind="empty"><p>{t("market.missing")}</p></AsyncState> : null}
-    {market.state.readState === "not-bound" && <MarketReadBoundary queries={["product detail", "variants", "quotes", "offers", "trade history", "price series"]} />}
+    {!d && <MarketReadBoundary queries={["product detail", "variants", "quotes", "offers", "trade history", "price series"]} />}
     {productId === "demo-001" && <ResaleJourneySection startOpen={route.state?.marketFixture === true} />}
     {d ? <ProductPanels key={d.product.productId} detail={d} market={market} /> : null}
   </section>;

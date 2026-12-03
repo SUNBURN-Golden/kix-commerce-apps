@@ -84,6 +84,14 @@ it("authorizes exactly the published 28 actions, 62 context/step pairs and 63 pr
     pins.get("docs/contracts/openapi/kix-protocol.contract-only.openapi.json"),
     pins.get("docs/contracts/openapi/kix-protocol.integration-gate.openapi.json"),
     pins.get("sdk/generated/catalogue.ts"), "POST", "/x-kix-contract-only/local-call", expected,
+  ])).toBe("a08ba08768a9f522a077f0298c41f127dba8d73fc5269bac1584f403d00de0ca");
+  const files = [
+    "kix-protocol.contract-only.openapi.json", "kix-protocol.integration-gate.openapi.json", "kix-sdk-0/generated/catalogue.ts",
+  ];
+  expect(digest([
+    table.producer.repository, "621f2e262ebb309e9c5534711a207007e3274aee",
+    ...files.map(file => createHash("sha256").update(readFileSync(new URL("../vendor/" + file, import.meta.url))).digest("hex")),
+    "POST", "/x-kix-contract-only/local-call", expected,
   ])).toBe(QUALIFIED_FIXTURE_SHA256);
   expect(verifiedFixtureWrites()).toEqual(expected);
 });

@@ -508,8 +508,8 @@ export function renderNode(row: NodeRow): string {
 }
 
 export const FIXTURE_EVIDENCE = {
-  CommerceJourney: { browser: "commerce-journey.e2e.test.ts", gate: "commerce-journey-live.test.ts", reads: "get_booking" },
-  ResaleJourney: { browser: "resale-market.e2e.test.ts", gate: "resale-journey-live.test.ts", reads: "market reads" },
+  CommerceJourney: { browser: "commerce-journey.e2e.test.ts", gate: "commerce-journey-live.test.ts", reads: "`get_booking` `NOT_BOUND`" },
+  ResaleJourney: { browser: "resale-market.e2e.test.ts", gate: "resale-journey-live.test.ts", reads: "6 `FIXTURE_ONLY` Protocol reads, 7 `NOT_BOUND` product reads", readSuite: "resale-read-transport-live.test.ts" },
 } as const;
 
 export const FIXTURE_LEDGER = "packages/protocol-adapter/vendor/commerce-journey/provenance.json";
@@ -532,7 +532,8 @@ export function docSections(table: readonly CrossSurfaceRow[]): Record<string, s
     FIXTURE_JOURNEYS: [head(["Composer", "Route", "Entry", "Stub browser", "Node loopback", "Browser HTTP", "Reads"]),
       ...FIXTURE_JOURNEYS.map(({ composer, route, entry }) => {
         const evidence = FIXTURE_EVIDENCE[composer];
-        return `| \`${composer}\` | \`${route}\` | \`${entry}\` | \`${evidence.browser}\` | \`${evidence.gate}\` | unavailable | \`${evidence.reads}\` \`NOT_BOUND\` |`;
+        const readSuite = "readSuite" in evidence ? `, \`${evidence.readSuite}\`` : "";
+        return `| \`${composer}\` | \`${route}\` | \`${entry}\` | \`${evidence.browser}\` | \`${evidence.gate}\`${readSuite} | unavailable | ${evidence.reads} |`;
       }),
       `Fixture ledger \`${FIXTURE_LEDGER}\` records ${Object.keys(ledger.files).length} files at producer \`${ledger.protocolMergeSha}\` with SHA-256 and Git blob IDs.`,
     ].join("\n"),

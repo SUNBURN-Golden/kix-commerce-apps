@@ -1,6 +1,6 @@
 import { GateRejectedError } from "./call-outcome.js";
 import { FIXTURE_PAYMENT_REF } from "./commerce-fixture-fields.js";
-import { commandFor, declaredRefusal, type CommerceJourneyCall, type JourneyProof, type JourneyValue } from "./commerce-journey-command.js";
+import { declaredRefusal, type commandFor, type CommerceJourneyCall, type JourneyProof, type JourneyValue } from "./commerce-journey-command.js";
 import type { AdmissionCaseStore } from "./admission-case.js";
 import type { ReservationCaseStore } from "./reservation-case.js";
 import type { ResaleCaseStore } from "./resale-case.js";
@@ -22,8 +22,9 @@ function refuse(code: string): never {
 }
 
 /** Adapt the pinned fixture commands and project only observed mock evidence. */
-export function runStubCommerceJourney(input: CommerceJourneyCall, cases: CommerceJourneyCases): JourneyProof {
-  const { action, body, expectation } = commandFor(input);
+export function runStubCommerceJourney(
+  input: CommerceJourneyCall, { action, body, expectation }: ReturnType<typeof commandFor>, cases: CommerceJourneyCases,
+): JourneyProof {
   const { reservation, resale, admission, settlement, settlementMarkers, attemptedKeys } = cases;
   const { idempotencyKey } = input;
   if (attemptedKeys.has(idempotencyKey)) throw new Error("The stub received a duplicate attempt.");

@@ -272,6 +272,8 @@ import { ResaleJourneyPanel } from "../src/pages/ResaleJourneyPanel";
 import { StubProtocolAdapter } from "../../../packages/protocol-adapter/src/stub-adapter";
 import { MARKET_STEPS } from "../../../packages/protocol-adapter/src/resale-journey-fixture";
 import { MarketReadStatus } from "../src/pages/ResaleMarketPanels";
+import { HttpProtocolAdapter } from "../../../packages/protocol-adapter/src/http-adapter";
+import * as marketReads from "../src/resale-market";
 
 describe("pinned fixture on the market", () => {
   it.each(["en", "ko"] as const)("lists, observes payment and accepts without settling, in %s", async lang => {
@@ -295,19 +297,26 @@ describe("pinned fixture on the market", () => {
     expect(container.textContent).toContain("list-1 · UNBOUND");
   });
 
-  it("keeps the HTTP fixture reachable and reports the pinned read refusal without dispatch", async () => {
+  it("shows the product refusal and keeps the HTTP fixture read unavailable in a browser with zero sends", async () => {
     const http = new ResaleMarketController(resaleMarketPortFor("integration-http"));
-    const port = { advanceCommerceJourney: vi.fn() };
-    await http.read(read);
-    const session = new MarketJourneySession(port, sessionStorage, "integration-http");
-    const { container } = await renderDom(<>
-      <MarketReadStatus market={{ state: http.state(), controller: http, actions: { submit: i => http.submit(i) } }} input={read} />
-      <ResaleJourneyPanel session={session} />
-    </>);
-    expect(container.textContent).toContain("get_listing · No read endpoint");
-    expect(container.textContent).toContain("Unavailable under the loopback browser policy");
-    expect(element<HTMLButtonElement>(container, "[data-market-step]").disabled).toBe(true);
-    expect(port.advanceCommerceJourney).not.toHaveBeenCalled();
+    const fetchImpl = vi.fn<typeof fetch>();
+    const port = new HttpProtocolAdapter("http://127.0.0.1:8765", fetchImpl);
+    const reader = vi.spyOn(marketReads, "readMarketFixture").mockImplementation(port.readResale.bind(port));
+    try {
+      await http.read(read);
+      const session = new MarketJourneySession(port, sessionStorage, "integration-http");
+      const { container } = await renderDom(<>
+        <MarketReadStatus market={{ state: http.state(), controller: http, actions: { submit: i => http.submit(i) } }} input={read} />
+        <ResaleJourneyPanel session={session} />
+      </>);
+      expect(container.textContent).toContain("product detail · Product and Protocol decisions are pending.");
+      await click(button(container, "get_listing"));
+      expect(container.textContent).toContain("NOT_BOUND · Unavailable under the loopback browser policy");
+      expect(element<HTMLButtonElement>(container, "[data-market-step]").disabled).toBe(true);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      reader.mockRestore();
+    }
   });
 
   it("isolates pending acceptance on departure, re-entry, reconnect and reload", async () => {

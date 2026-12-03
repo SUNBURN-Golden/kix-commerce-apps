@@ -46,10 +46,11 @@ const SHOW_POLICY = {
 describe("http mode fail-closed without a server", () => {
   it("requires the FSM receipt path for validated FSM actions before any fetch", async () => {
     const schemaCount = Object.values(COMMAND_SCHEMAS);
-    expect(schemaCount).toHaveLength(84);
-    expect(PINNED_ACTIONS).toHaveLength(84);
+    expect(schemaCount).toHaveLength(94);
+    expect(PINNED_ACTIONS).toHaveLength(94);
     expect(schemaCount.filter(schema => schema.required?.includes("domain"))).toHaveLength(40);
-    expect(schemaCount.filter(schema => !schema.required?.includes("domain"))).toHaveLength(44);
+    expect(schemaCount.filter(schema => schema.required?.includes("idempotency_key"))).toHaveLength(44);
+    expect(schemaCount.filter(schema => !schema.required?.includes("domain") && !schema.required?.includes("idempotency_key"))).toHaveLength(10);
     const send = vi.fn<typeof fetch>();
     const adapter = new HttpProtocolAdapter("http://127.0.0.1:8765", send);
     for (const [action, fields] of [
@@ -306,7 +307,7 @@ describeGate("loopback integration gate", () => {
       liveMoney: false,
       durable: false,
       localFileJournal: false,
-      commandCount: 84,
+      commandCount: 94,
       domain: PINNED_PROTOCOL_DOMAIN,
     });
     expect(ready).not.toHaveProperty("journalRecords");

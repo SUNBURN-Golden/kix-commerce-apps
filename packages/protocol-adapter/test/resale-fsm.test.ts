@@ -482,7 +482,7 @@ describe("stub resale case", () => {
     expect(RESALE_DEPTH_BASELINE.fsmPath).toBe("reference/booking_resale_admission/resale_fsm.py");
     expect(RESALE_DEPTH_BASELINE.provenance).toBe("MOCK_GATE_ONLY");
     expect(OPENAPI_CONTRACT_PIN.openApiFileSha256).toBe(
-      "2248ff67aa0f43cb98bdd492f63b36fce64c53def6a403a97a7987a128b2d2dc",
+      "768aabd8e756d789a20d7b2fb65c20076017eadc8e8dfafe0b9d13ef7ae7f77d",
     );
     expect(OPENAPI_CONTRACT_PIN.sourceProtocolContractSha256).toBe(
       "ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
@@ -490,7 +490,7 @@ describe("stub resale case", () => {
     expect(OPENAPI_CONTRACT_PIN.contractStatus).toBe("contract-only");
     expect(OPENAPI_CONTRACT_PIN.liveHttpServer).toBe(false);
     expect(OPENAPI_CONTRACT_PIN.productionEndpoint).toBe(false);
-    expect(PINNED_ACTIONS).toHaveLength(84);
+    expect(PINNED_ACTIONS).toHaveLength(94);
     expect(isPinnedAction("list_resale")).toBe(false);
     expect(isPinnedAction("accept_resale")).toBe(false);
     expect(isPinnedAction("create_listing")).toBe(true);

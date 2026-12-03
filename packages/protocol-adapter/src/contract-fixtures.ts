@@ -1,16 +1,18 @@
-import { KIX_SDK_0_CONSUMPTION_DIGESTS, type SdkConsumptionDigests } from "./sdk-consumption-tuple.js";
+import { KIX_SDK_0_CONSUMPTION_DIGESTS, type SdkConsumptionDigests } from "./pin-display.js";
+import { FIXTURE_PINNED_ACTIONS_LITERAL, FIXTURE_PINNED_ACTIONS_LITERAL_V2, FIXTURE_PINNED_ACTIONS_LITERAL_V3 } from "./fixture-action-names.js";
+export { FIXTURE_PINNED_ACTIONS_LITERAL, FIXTURE_PINNED_ACTIONS_LITERAL_V2 } from "./fixture-action-names.js";
 import {
   COMMERCE_COMMAND_BINDINGS,
   COMMERCE_METHODS,
   type CommerceMethod,
 } from "./commerce-bindings.js";
-import { OPENAPI_INTEGRATION_GATE_PIN } from "./integration-gate-pin.js";
+import { OPENAPI_INTEGRATION_GATE_DISPLAY as OPENAPI_INTEGRATION_GATE_PIN } from "./pin-display.js";
 import {
-  OPENAPI_CONTRACT_PIN,
-  PINNED_ACTIONS,
+  OPENAPI_CONTRACT_DISPLAY as OPENAPI_CONTRACT_PIN,
+  FIXTURE_ACTION_NAMES as PINNED_ACTIONS,
   PINNED_PROTOCOL_DOMAIN,
-  isPinnedAction,
-} from "./openapi-contract-pin.js";
+  isFixtureAction as isPinnedAction,
+} from "./pin-display.js";
 import { ProtocolError } from "./types.js";
 
 /**
@@ -23,12 +25,11 @@ import { ProtocolError } from "./types.js";
  * copied. This module does not compute finance or rights, does not send, and
  * does not retry.
  *
- * Catalogue v2 records the consumed p-sdk-0 BOOTSTRAP digests.
- * The v1 tuple remains historical and cannot pass as current evidence.
- * This version consumes the 84-command catalogue at kix-protocol main 4472b0f.
+ * Catalogue v3 records the 94-command pin and the read-model-reference-1 SDK digests.
+ * The v1 and v2 tuples remain historical.
  */
 
-export const FIXTURE_CATALOGUE_VERSION = "2" as const;
+export const FIXTURE_CATALOGUE_VERSION = "3" as const;
 
 export const FIXTURE_RULING =
   "M2 + H1 — 준태님 ruling 2026-10-08 18:26 KST, relayed by KIX Commerce";
@@ -66,145 +67,6 @@ export const FIXTURE_NEVER_SUCCESS_ACTIONS = [
   "refund_ticket",
 ] as const;
 
-/**
- * Historical catalogue v1 action literal (40 core commands). It stays fixed so
- * FIXTURE_V1_TUPLE_KEY keeps its recorded value. Catalogue v2 uses the separate
- * 84-action literal below; assertCatalogueBound checks the live list against it.
- */
-export const FIXTURE_PINNED_ACTIONS_LITERAL = [
-  "abort_effect",
-  "abort_trade",
-  "accept_gift",
-  "accept_trade",
-  "adjust_pg_cancel",
-  "admit",
-  "advance_clock",
-  "authorize_marketing",
-  "cancel_event",
-  "cancel_gift",
-  "cancel_listing",
-  "capture",
-  "claim_effect",
-  "close_delegation",
-  "close_sales",
-  "commit_trade",
-  "complete_event",
-  "create_event",
-  "create_listing",
-  "delegate",
-  "dispatch_effect",
-  "expire_trade",
-  "finalize_effect",
-  "issue_invitation",
-  "observe_dispatch_lookup",
-  "observe_effect",
-  "observe_funding",
-  "observe_recovery",
-  "observe_return",
-  "offer_gift",
-  "open_admission",
-  "prepare_effect",
-  "prepare_trade",
-  "refund_ticket",
-  "release_inventory",
-  "reserve_listing",
-  "send_effect",
-  "set_consent",
-  "settle_capture",
-  "void_unissued",
-] as const;
-
-/**
- * Catalogue v2 action literal: the pinned 84-command set (40 core plus 44 FSM).
- * Keeping this separate leaves the v1 tuple key untouched.
- */
-export const FIXTURE_PINNED_ACTIONS_LITERAL_V2 = [
-  "abort_effect",
-  "abort_trade",
-  "accept_gift",
-  "accept_trade",
-  "adjust_pg_cancel",
-  "admit",
-  "advance_clock",
-  "authorize_marketing",
-  "cancel_event",
-  "cancel_gift",
-  "cancel_listing",
-  "capture",
-  "claim_effect",
-  "close_delegation",
-  "close_sales",
-  "commit_trade",
-  "complete_event",
-  "create_event",
-  "create_listing",
-  "delegate",
-  "dispatch_effect",
-  "expire_trade",
-  "finalize_effect",
-  "issue_invitation",
-  "observe_dispatch_lookup",
-  "observe_effect",
-  "observe_funding",
-  "observe_recovery",
-  "observe_return",
-  "offer_gift",
-  "open_admission",
-  "prepare_effect",
-  "prepare_trade",
-  "refund_ticket",
-  "release_inventory",
-  "reserve_listing",
-  "send_effect",
-  "set_consent",
-  "settle_capture",
-  "void_unissued",
-  "settlement_initiate",
-  "settlement_authorize",
-  "settlement_capture",
-  "settlement_commit",
-  "settlement_fail",
-  "settlement_cancel",
-  "settlement_observe_statement",
-  "settlement_distribute",
-  "settlement_bind_refund",
-  "settlement_observe_mock_cancel_acceptance",
-  "reservation_set_clock",
-  "reservation_register_show",
-  "reservation_hold",
-  "reservation_release",
-  "reservation_confirm",
-  "reservation_cancel",
-  "reservation_observe_payment",
-  "reservation_bind_settlement",
-  "reservation_issue",
-  "reservation_authorize_admission",
-  "reservation_consume",
-  "resale_set_clock",
-  "resale_adopt_issued",
-  "resale_list_resale",
-  "resale_hold_buy",
-  "resale_release_hold",
-  "resale_cancel_listing",
-  "resale_observe_resale_payment",
-  "resale_bind_settlement",
-  "resale_accept_resale",
-  "resale_close",
-  "admission_set_clock",
-  "admission_adopt_issued",
-  "admission_authorize_admission",
-  "admission_consume",
-  "credit_offer",
-  "credit_approve",
-  "credit_reject",
-  "credit_cancel",
-  "credit_bind_settlement",
-  "credit_draw",
-  "credit_repay",
-  "credit_close",
-  "credit_default",
-] as const;
-
 export interface FixtureTupleParts {
   catalogueVersion: string;
   contractOpenApiSha256: string;
@@ -238,9 +100,9 @@ export const FIXTURE_V1_TUPLE_LITERALS: FixtureTupleParts = {
   vectorDigest: null,
 };
 
-/** Independently recorded v2 expectations, checked against the verified live pins. */
-export const FIXTURE_TUPLE_LITERALS: FixtureTupleParts & SdkConsumptionDigests = {
-  catalogueVersion: FIXTURE_CATALOGUE_VERSION,
+/** Historical v2 tuple for the 84-command pin. */
+export const FIXTURE_V2_TUPLE_LITERALS: FixtureTupleParts & SdkConsumptionDigests = {
+  catalogueVersion: "2",
   contractOpenApiSha256: "2248ff67aa0f43cb98bdd492f63b36fce64c53def6a403a97a7987a128b2d2dc",
   contractInfoVersion: "0.3-rc1+sha256:ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
   contractMainSha: "4472b0fb64d377d97fd2993673a4485459986606",
@@ -252,6 +114,23 @@ export const FIXTURE_TUPLE_LITERALS: FixtureTupleParts & SdkConsumptionDigests =
   pinnedActions: FIXTURE_PINNED_ACTIONS_LITERAL_V2,
   sdkDigest: "3162d47c51ffad755f80086850bbcbb7ae4a846c4df47ffa57b0e44f9eced0b5",
   manifestDigest: "eec1750532d319ea06d8ae61bafa77316067088a84a9b70d20a1f6966dfba1e0",
+  vectorDigest: "canonical-encoding:3446c13847bb153df06c1d5d3b7f09cd3b1648ac10bb0cc76d7b65c7014e99c2 mixed-input:9e2441ddefc22a2f8c7be230436620908b735b128b9445b7a5a916e4d86a2e19",
+};
+
+/** Independently recorded v3 expectations, checked against the verified live pins. */
+export const FIXTURE_TUPLE_LITERALS: FixtureTupleParts & SdkConsumptionDigests = {
+  catalogueVersion: FIXTURE_CATALOGUE_VERSION,
+  contractOpenApiSha256: "768aabd8e756d789a20d7b2fb65c20076017eadc8e8dfafe0b9d13ef7ae7f77d",
+  contractInfoVersion: "0.3-rc1+sha256:ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
+  contractMainSha: "621f2e262ebb309e9c5534711a207007e3274aee",
+  gateOpenApiSha256: "47bd95d249019adfe6cd04ccb52fd751e3279e5fa0fff658f1b8fd1bb66e3dbc",
+  protocolMergeSha: "621f2e262ebb309e9c5534711a207007e3274aee",
+  protocolFeatureSha: "1969dd00b42feb8b6ab8b0c0c66d1a543ecc8dec",
+  sourceProtocolContractSha256: "ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
+  domain: "kix:fixture:lifecycle:0.3",
+  pinnedActions: FIXTURE_PINNED_ACTIONS_LITERAL_V3,
+  sdkDigest: "65cef827fa82b137e46b66f4302f2673f512ec26484910cf5de9d9f65f387b9a",
+  manifestDigest: "3b4b8dafb0c9339f4a4e82866b1fb79d55fa61d4e73b0f9923a0e13aef6b2da8",
   vectorDigest: "canonical-encoding:3446c13847bb153df06c1d5d3b7f09cd3b1648ac10bb0cc76d7b65c7014e99c2 mixed-input:9e2441ddefc22a2f8c7be230436620908b735b128b9445b7a5a916e4d86a2e19",
 };
 
@@ -711,6 +590,7 @@ export function tupleKeyFrom(parts: FixtureTupleParts): string {
 }
 
 export const FIXTURE_V1_TUPLE_KEY = tupleKeyFrom(FIXTURE_V1_TUPLE_LITERALS);
+export const FIXTURE_V2_TUPLE_KEY = tupleKeyFrom(FIXTURE_V2_TUPLE_LITERALS);
 
 export const FIXTURE_TUPLE_KEY = tupleKeyFrom(FIXTURE_TUPLE_LITERALS);
 

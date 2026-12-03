@@ -1,3 +1,6 @@
+import { OPENAPI_INTEGRATION_GATE_DISPLAY, INTEGRATION_GATE_HEALTH_PATH, INTEGRATION_GATE_READY_PATH, INTEGRATION_GATE_TRANSPORT, INTEGRATION_GATE_LOOPBACK_HOST } from "./pin-display.js";
+export { INTEGRATION_GATE_HEALTH_PATH, INTEGRATION_GATE_READY_PATH, INTEGRATION_GATE_TRANSPORT, INTEGRATION_GATE_LOOPBACK_HOST } from "./pin-display.js";
+import { RESALE_READ_PATHS } from "./resale-read-paths.js";
 import gateRaw from "../vendor/kix-protocol.integration-gate.openapi.json?raw";
 import {
   CONTRACT_ONLY_LOCAL_CALL_METHOD,
@@ -18,28 +21,16 @@ import { ProtocolError } from "./types.js";
  * Local HTTP success is not production approval.
  */
 export const OPENAPI_INTEGRATION_GATE_PIN = {
+  ...OPENAPI_INTEGRATION_GATE_DISPLAY,
   protocolRepo: "SUNBURN-Golden/kix-protocol",
-  /**
-   * CI starts the gate from PR #483's merge, carrying the 84-command catalogue
-   * (40 core plus 44 FSM). Its feature head has the same tree as the merge.
-   * The test harness requires a clean checkout and verifies tree equality if
-   * invoked on the feature head.
-   */
-  protocolMergeSha: "4472b0fb64d377d97fd2993673a4485459986606",
-  protocolFeatureSha: "f678040e9de475aaa42602b85c2adcb120cf83ef",
+  protocolMergeTree: "7911b62621736f3b1b941a267942214b3160e6f8",
   openApiPath: "docs/contracts/openapi/kix-protocol.integration-gate.openapi.json",
-  openApiFileSha256: "d05beb48c234b924af086b886ce9bb524dc34407ad2e4a57f1e8af84255820f6",
-  infoVersion:
-    "0.3-rc1-integration-gate+sha256:ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
   infoTitle: "KIX integration-gate local-call transport",
   infoSummary: "Non-production loopback integration gate. No production endpoint. No public host.",
   sourceProtocolContractPath: "reference/v0.3-rc1/protocol_contract.json",
-  sourceProtocolContractSha256: "ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
   sourceProtocolContractGitBlob: "619ae21c82ca3df5661bd3831613f15fa65225ff",
   contractOnlyOpenApiPath: "docs/contracts/openapi/kix-protocol.contract-only.openapi.json",
-  contractOnlyOpenApiFileSha256: OPENAPI_CONTRACT_PIN.openApiFileSha256,
   contractStatus: "integration-gate",
-  liveHttpServerMode: "non-production-local-integration",
   liveHttpServerProduction: false,
   publicHost: false,
   loopbackOnly: true,
@@ -49,24 +40,18 @@ export const OPENAPI_INTEGRATION_GATE_PIN = {
   productionConformance: false,
   localCallPath: CONTRACT_ONLY_LOCAL_CALL_PATH,
   maxBodyBytes: 65536,
-  requestTimeoutSeconds: 5,
   headerLimitBytes: 8192,
   maxInFlight: 8,
   maxJournalRecords: 4096,
   maxJournalBytes: 8388608,
   readinessJournalDefaultEnabled: false,
-  commandCount: 84,
   coreCommandCount: 40,
   fsmCommandCount: 44,
+  readCommandCount: 10,
   fsmSourcePath: "docs/contracts/openapi/fsm-command-contract.json",
-  fsmSourceSha256: "342e97cb37b199622d7bb436ca9164690d969b797058aaa539ff417cab01411c",
-  fsmSourceGitBlob: "3771a8739b906a478b54c597df37e27d1afc5f21",
+  fsmSourceSha256: "2732173bd7a4fe71cfea4201f53261aaae59b0fe5416f64fe0a4e216ecd73f5f",
+  fsmSourceGitBlob: "d3eaf469e4b3c1ffda7d7ecd5b52a84524525356",
 } as const;
-
-export const INTEGRATION_GATE_HEALTH_PATH = "/health" as const;
-export const INTEGRATION_GATE_READY_PATH = "/ready" as const;
-export const INTEGRATION_GATE_TRANSPORT = "integration-gate" as const;
-export const INTEGRATION_GATE_LOOPBACK_HOST = "127.0.0.1" as const;
 
 const TOP_LEVEL_KEYS = [
   "openapi",
@@ -86,6 +71,7 @@ const TOP_LEVEL_KEYS = [
   "x-kix-transport-probes",
   "x-kix-local-call-operations",
   "paths",
+  "components",
 ] as const;
 
 const RESPONSE_STATUSES = ["200", "400", "404", "405", "408", "411", "413", "415", "422", "503"] as const;
@@ -204,7 +190,8 @@ export function assertIntegrationGateDocument(doc: unknown): void {
   }
   if (
     source.coreCommandCount !== OPENAPI_INTEGRATION_GATE_PIN.coreCommandCount ||
-    source.fsmCommandCount !== OPENAPI_INTEGRATION_GATE_PIN.fsmCommandCount
+    source.fsmCommandCount !== OPENAPI_INTEGRATION_GATE_PIN.fsmCommandCount ||
+    source.readCommandCount !== OPENAPI_INTEGRATION_GATE_PIN.readCommandCount
   ) {
     throw new ProtocolError("Integration-gate command split mismatch.");
   }
@@ -321,9 +308,17 @@ export function assertIntegrationGateDocument(doc: unknown): void {
   });
 
   const paths = requireRecord(doc.paths, "Integration-gate paths");
-  const pathNames = Object.keys(paths);
-  if (pathNames.length !== 1 || pathNames[0] !== CONTRACT_ONLY_LOCAL_CALL_PATH) {
-    throw new ProtocolError("Integration-gate pin must publish only the local-call path.");
+  if (!sameMembers(Object.keys(paths), [CONTRACT_ONLY_LOCAL_CALL_PATH, ...Object.values(RESALE_READ_PATHS)])) {
+    throw new ProtocolError("Integration-gate path set mismatch.");
+  }
+  for (const [id, path] of Object.entries(RESALE_READ_PATHS)) {
+    const item = requireRecord(paths[path], "Integration-gate resale read path");
+    const method = requireRecord(item.post, "Integration-gate resale read POST");
+    if (!sameMembers(Object.keys(item), ["post"]) || method.operationId !== id ||
+        method["x-kix-transport"] !== INTEGRATION_GATE_TRANSPORT ||
+        method["x-kix-production-endpoint"] !== false) {
+      throw new ProtocolError("Integration-gate resale read transport mismatch.");
+    }
   }
   if (INTEGRATION_GATE_HEALTH_PATH in paths || INTEGRATION_GATE_READY_PATH in paths) {
     throw new ProtocolError("Integration-gate probes must not be protocol paths.");
@@ -392,7 +387,7 @@ export function requireIntegrationGatePin(): typeof OPENAPI_INTEGRATION_GATE_PIN
   ) {
     throw new ProtocolError("Refusing an integration-gate pin that claims production or a public host.");
   }
-  if (pin.commandCount !== PINNED_ACTIONS.length || pin.coreCommandCount + pin.fsmCommandCount !== pin.commandCount) {
+  if (pin.commandCount !== PINNED_ACTIONS.length || pin.coreCommandCount + pin.fsmCommandCount + pin.readCommandCount !== pin.commandCount) {
     throw new ProtocolError("Integration-gate pin command counts do not match the catalogue.");
   }
   if (pin.contractOnlyOpenApiFileSha256 !== OPENAPI_CONTRACT_PIN.openApiFileSha256) {
