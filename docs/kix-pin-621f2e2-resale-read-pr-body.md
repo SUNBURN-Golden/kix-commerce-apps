@@ -15,6 +15,8 @@ Review round 3 applies the pinned request schemas to the stub, applies the gate'
 
 Review round 4 rejects recovery cuts below the receipt's journal or clock bounds, requires the complete first transfer receipt for both selectors, and validates listing ownership against the phase before applying holder scope. Recovery still grants zero retry authority.
 
+Review round 5 rejects an `ACCEPTED` reply through a cut observed before the tracked write in the same gate generation. Listing reads require payment and transfer references, the version advance, and consistent settlement facts before granting transferred-holder visibility.
+
 ## Bound reads (FIXTURE_ONLY)
 
 Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fixture `actor`. The gate is in memory.
@@ -46,7 +48,7 @@ Both modes return the typed refusal with the reason “Product and Protocol deci
 
 ## Verification
 
-The published head `d768fc4d7530c6b037cee833d349e90e3d5cb7c3` passed both required jobs. The reviewed-gate job checked out the pinned Protocol SHA above and ran with `KIX_REQUIRE_GATE=1`. The round 3 working tree has local verification and still requires hosted CI on its published revision. [Stub job](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47023502942/job/143970729160) · [Reviewed-gate job](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47023502942/job/143970762182)
+The published head `8885b99a2f9040d4507cc991ee052c44893ea7d0` passed both required jobs. The reviewed-gate job checked out the pinned Protocol SHA above and ran with `KIX_REQUIRE_GATE=1`. Round 5 has local verification and awaits hosted CI on its published commit. [Stub job](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47033091608/job/144002503676) · [Reviewed-gate job](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47033091608/job/144002563852)
 
 ## Gate records
 

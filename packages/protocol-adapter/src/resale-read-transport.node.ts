@@ -79,7 +79,8 @@ function invalidResponse(trace: { requestId: string; correlationId: string }): n
 
 type Recovery = ResaleReadInputs["get_operation_recovery"];
 type QualifiedCommand = ReturnType<typeof commandFor>;
-type ObservedWrite = { step: FixtureStep; command: QualifiedCommand; trace: string; receiptDigest?: string };
+type JournalPosition = Pick<ResaleReadWatermark, "generation" | "journal_entries">;
+type ObservedWrite = { step: FixtureStep; command: QualifiedCommand; trace: string; before?: JournalPosition; receiptDigest?: string };
 type FsmRoute = { machine: string; op: string; subject_field: string };
 let fsm: Record<string, FsmRoute> | undefined;
 
@@ -90,16 +91,25 @@ function verifyFsmCatalogue() {
   fsm = JSON.parse(fsmRaw).commands as Record<string, FsmRoute>;
 }
 
-/** Correlates recovery by the request trace of a qualified write. */
+/** Correlates recovery with local write attempts and same-generation source positions. */
 export class ResaleRecoveryAttempts {
   private readonly attempts: ObservedWrite[] = [];
+  private readonly positions = new Map<string, JournalPosition>();
+
+  observePosition({ source, generation, journal_entries }: ResaleReadWatermark): void {
+    const previous = this.positions.get(source);
+    if (previous?.generation !== generation || previous.journal_entries < journal_entries) {
+      this.positions.set(source, { generation, journal_entries });
+    }
+  }
 
   begin(step: FixtureStep, command: QualifiedCommand) {
     let attempt: ObservedWrite | undefined;
     return {
       dispatch: (trace: string) => {
-        if (!command.action.startsWith("resale_") && !command.action.startsWith("settlement_")) return;
-        attempt = { step, command, trace };
+        const source = command.action.split("_", 1)[0];
+        if (source !== "resale" && source !== "settlement") return;
+        attempt = { step, command, trace, before: this.positions.get(source) };
         this.attempts.push(attempt);
         if (this.attempts.length > 128) this.attempts.shift();
       },
@@ -107,14 +117,19 @@ export class ResaleRecoveryAttempts {
     };
   }
 
-  matches(input: Recovery, receipt: Record<string, unknown>): boolean {
-    // Only the gate can bind operation IDs to its generation. Write replies carry no generation.
-    if (input.trace_id === undefined) return true;
-    const attempt = this.attempts.find(({ trace }) => trace === input.trace_id);
+  matches(input: Recovery, watermark: ResaleReadWatermark, receipt: Record<string, unknown>): boolean {
+    const matchesSubject = (command: QualifiedCommand) => command.actor === input.actor &&
+      command.action === input.subject.action && command.body[input.subject.field] === input.subject.id;
+    const attempt = this.attempts.find(({ trace, command }) => input.trace_id !== undefined
+      ? trace === input.trace_id
+      : command.operationId === input.operation_id && matchesSubject(command));
     if (attempt === undefined) return true;
-    const { step, command } = attempt;
-    if (command.actor !== input.actor || command.action !== input.subject.action ||
-        command.body[input.subject.field] !== input.subject.id) return false;
+    const { step, command, before } = attempt;
+    // An acceptance adds an entry after every same-generation position seen before dispatch.
+    if (before && before.generation === watermark.generation && before.journal_entries >= watermark.journal_entries) return false;
+    // Operation IDs can be reused in a new generation. A local trace names one specific dispatch.
+    if (input.trace_id === undefined) return true;
+    if (!matchesSubject(command)) return false;
     try {
       verifyFsmReceipt(receipt, step, command.action, command.body, command.expectation);
       return attempt.receiptDigest === undefined || attempt.receiptDigest === sha256Hex(canonicalStringify(receipt));
@@ -131,13 +146,16 @@ function recoverableSource(subject: Recovery["subject"]) {
   }
 }
 
-function listingTransferred(phase: unknown): boolean {
-  return phase === "TRANSFERRED" || phase === "CLOSED";
-}
-
 function validListingFacts(listing: Record<string, unknown>): boolean {
-  return listing.ownership_transferred === listingTransferred(listing.phase) &&
-    ((listing.settlement_id === null) === (listing.settlement_gate === "UNBOUND"));
+  const transferred = listing.phase === "TRANSFERRED" || listing.phase === "CLOSED";
+  const unbound = listing.settlement_id === null;
+  const committed = listing.settlement_gate === "MOCK_COMMIT_OBSERVED";
+  if (listing.ownership_transferred !== transferred || unbound !== (listing.settlement_gate === "UNBOUND") ||
+      listing.mock_settlement_commit_observed !== committed) return false;
+  if (!transferred) return true;
+  return listing.payment_ref !== null && listing.transfer_id !== null &&
+    typeof listing.version === "number" && listing.version_after === listing.version + 1 &&
+    committed === !unbound;
 }
 
 function cutCoversSubject(watermark: ResaleReadWatermark, view: Record<string, unknown>): boolean {
@@ -176,7 +194,7 @@ function validRecovery(pin: GateDocument, input: Recovery, watermark: ResaleRead
       receipt.duplicate !== false || receipt.applied !== op ||
       receipt.provenance !== (source === "resale" ? "MOCK_GATE_ONLY" : "MOCK_SETTLEMENT_ONLY") ||
       receipt.funds_executed !== false || receipt.external_payment !== "UNSUPPORTED" ||
-      (attempts && !attempts.matches(input, receipt))) return false;
+      (attempts && !attempts.matches(input, watermark, receipt))) return false;
   const { field, id } = input.subject;
   const schemas = pin.components.schemas;
   if (source === "settlement") {
@@ -213,7 +231,7 @@ function matchesPoint(request: Exclude<ResaleReadRequest<FixtureResaleRead>, { q
   switch (request.query) {
     case "get_listing":
       return body.listing_id === request.input.listing_id && validListingFacts(body) &&
-        (body.seller_role === request.input.actor || (listingTransferred(body.phase) && body.holder_role === request.input.actor));
+        (body.seller_role === request.input.actor || (body.ownership_transferred === true && body.holder_role === request.input.actor));
     case "get_right":
       return isRecord(body.right) && body.right.right_id === request.input.right_id && body.right.holder_role === request.input.actor &&
         isRecord(body.ticket) && body.ticket.right_id === body.right.right_id && body.ticket.version === body.right.version &&
@@ -309,6 +327,9 @@ export async function dispatchResaleRead<Q extends FixtureResaleRead>(
     if (body.query_digest !== digest || !(dispatched.query === "get_operation_recovery"
       ? validRecovery(pin, dispatched.input, watermark, content, attempts)
       : matchesPoint(dispatched, watermark, content))) invalidResponse(trace);
+    if (dispatched.query !== "get_operation_recovery" || content.status === "CUT_AVAILABLE") {
+      attempts?.observePosition(watermark);
+    }
   }
   return { kind: "FIXTURE_ONLY", query, source: "integration-gate", observation: body } as ResaleReadResult<Q>;
 }

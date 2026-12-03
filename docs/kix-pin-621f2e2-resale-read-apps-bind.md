@@ -181,6 +181,22 @@ The Node adapter rejects recovery cuts at journal position zero. For an accepted
 | Vendored provenance | All 42 PIN_FACTS hashes, 203 producer Git blobs and 208 checksum rows matched. The published PR body and local draft carry the same checksum rows. The locked binding file matched `origin/main` byte for byte. |
 | Hosted CI | All 12 jobs succeeded at `8c17c86e99a1726b4fed1c59df537494253fd170`, including the stub and reviewed-gate jobs. Round 4 has local verification and awaits hosted CI on a published commit. [Commerce apps CI run 47029727304](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47029727304) |
 
+### Review round 5
+
+The Node adapter records the source journal position from validated listing pages, point reads and `CUT_AVAILABLE` responses. For a locally tracked write, a same-generation cut at or below the position observed before dispatch cannot cover that write. The pinned gate checks the exact journal position for recovery. In the historical fixture the pre-accept cut covers five source entries, and the transfer is the sixth. The first receipt counts four entries for its listing, and the logical clock has the same value at both cuts.
+
+Listing validation requires a non-null `payment_ref` and `transfer_id`, the one-step version advance, and consistent settlement facts for `TRANSFERRED` and `CLOSED` before applying holder visibility. The historical transfer still reports null settlement with `UNBOUND`. The qualified booking resale lists `settle-resale` with `MOCK_COMMIT_OBSERVED`.
+
+| Check | Round 5 result |
+| --- | --- |
+| Recovery regression | The adapter rejected the genuine first receipt paired with the signed pre-accept cut with `GATE_STATUS`, for both operation ID and trace ID. The actual gate returned `UNKNOWN` at that cut and `ACCEPTED` at position six for both selectors. Each read sent one request, recovery granted zero retry authority, and the journey stayed fenced. |
+| Listing regression | The adapter rejected missing transfer or payment references and a contradictory version. Genuine transferred listings passed with both settlement cases. Each rejected response took one exchange. |
+| Stub with `KIX_REQUIRE_GATE=0` | Node 22.23.5 passed 3,268 adapter, 1,784 web and 6 cold-shell tests. |
+| Reviewed loopback and manifests | Node 24.22.1 and Python 3.12.15 passed all 3,368 adapter tests at the pinned Protocol checkout. Node 22.23.5 passed 3,366 tests with both Node 24 verifier executions skipped. The staged vendored layout and pinned checkout both verified manifest SHA-256 `a3fe9d4a96ee4d27881423f88de104aa77e44000c14890e75662e76f7d205bbe`. |
+| Static and coverage checks | Adapter, web and browser test typechecks passed. Build, lint, import-cycle check, dependency gate and coverage floors passed. |
+| Bundle and provenance | Web total gzip was 757,203 bytes under the 802,884-byte cap. All 9 browser budget tests passed. The browser JavaScript contained no Node resale route or qualification markers. All 208 recorded checksums matched both local documents and their vendored files. All 42 PIN_FACTS hashes matched the pinned checkout and vendored bytes. The locked binding file matched `origin/main` byte for byte. |
+| Hosted CI | The published `8885b99a2f9040d4507cc991ee052c44893ea7d0` run finished successfully, including the stub, reviewed-gate, browser journey, accessibility and budget jobs. Round 5 is verified locally and awaits CI on its published commit. [Commerce apps CI run 47033091608](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47033091608) |
+
 ## Vendored file checksums
 
 Paths are relative to `packages/protocol-adapter/vendor/`. The 42 `PIN_FACTS` entries match the pinned checkout and the vendored copies. The remaining producer bytes match the same checkout. The declaration projections and consumer provenance ledgers are marked Commerce-derived.

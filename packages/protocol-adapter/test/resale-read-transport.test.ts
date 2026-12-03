@@ -80,27 +80,36 @@ describe("resale read qualification and exchange", () => {
   it("checks the receipt for the exact write trace even when another write reuses its operation ID", () => {
     const step = "resale-clock";
     const command = commandFor({ step, operationId: "op-clock", idempotencyKey: "key-clock", links: {} });
-    const input = {
-      actor: command.actor, trace_id: "first-trace", request_cut: true,
+    const subject = {
+      actor: command.actor,
       subject: { action: command.action, field: "subject_id", id: "clock" },
-    } as const;
+    };
+    const coveringCut = { ...watermark, journal_entries: 2 };
+    const input = { ...subject, trace_id: "first-trace", through: coveringCut };
+    const byOperation = { ...subject, operation_id: command.operationId, through: coveringCut };
     const receipt = {
       ...Object.fromEntries(FSM_BASE_KEYS.resale.map(key => [key, false])),
       applied: "set_clock", external_marketplace: "UNSUPPORTED", external_payment: "UNSUPPORTED",
       lifecycle_authority: "IN_MEMORY_FSM", logical_time_ms: 1_000_000, provenance: "MOCK_GATE_ONLY",
     };
     const attempts = new ResaleRecoveryAttempts();
+    attempts.observePosition(watermark);
     const first = attempts.begin(step, command);
     first.dispatch("first-trace");
-    expect(attempts.matches(input, receipt)).toBe(true);
+    expect(attempts.matches({ ...input, through: watermark }, watermark, receipt)).toBe(false);
+    expect(attempts.matches({ ...byOperation, through: watermark }, watermark, receipt)).toBe(false);
+    expect(attempts.matches(input, coveringCut, receipt)).toBe(true);
     first.confirmed(receipt);
-    expect(attempts.matches(input, receipt)).toBe(true);
-    expect(attempts.matches(input, { ...receipt, duplicate: true })).toBe(false);
-    expect(attempts.matches(input, { ...receipt, role_authenticated: true })).toBe(false);
+    expect(attempts.matches(input, coveringCut, receipt)).toBe(true);
+    expect(attempts.matches(input, coveringCut, { ...receipt, duplicate: true })).toBe(false);
+    expect(attempts.matches(input, coveringCut, { ...receipt, role_authenticated: true })).toBe(false);
 
     const conflict = commandFor({ step, operationId: "op-clock", idempotencyKey: "key-changed", links: {} });
+    attempts.observePosition(coveringCut);
     attempts.begin(step, conflict).dispatch("conflict-trace");
-    expect(attempts.matches(input, receipt)).toBe(true);
+    expect(attempts.matches(input, coveringCut, receipt)).toBe(true);
+    const freshGeneration = { ...watermark, generation: "b".repeat(32) };
+    expect(attempts.matches({ ...byOperation, through: freshGeneration }, freshGeneration, receipt)).toBe(true);
   });
 
   it("rejects unlisted routes, malformed selectors and a non-loopback origin before sending", async () => {

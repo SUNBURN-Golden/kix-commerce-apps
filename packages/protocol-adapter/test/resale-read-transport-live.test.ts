@@ -77,6 +77,10 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     for (const { actor, contradiction } of [
       { actor: "buyer-2", contradiction: { phase: "LISTED" } },
       { actor: "buyer-1", contradiction: { ownership_transferred: false } },
+      { actor: "buyer-2", contradiction: { transfer_id: null } },
+      { actor: "buyer-2", contradiction: { payment_ref: null } },
+      { actor: "buyer-2", contradiction: { phase: "CLOSED", terminal: true, transfer_id: null, payment_ref: null } },
+      { actor: "buyer-2", contradiction: { version_after: 1 } },
     ]) {
       send.mockImplementationOnce(async (url, init) => {
         const response = await fetch(url, init);
@@ -139,6 +143,9 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
         observation: { body: { phase: "CAPTURED", trade_id: "trade-resale-A", settlement_id: "settle-resale" } },
       });
     }
+    await expect(adapter.readResale({ query: "get_listing", input: { listing_id: "listing-A", actor: "buyer-B" } })).resolves.toMatchObject({
+      observation: { body: { phase: "TRANSFERRED", settlement_id: "settle-resale", settlement_gate: "MOCK_COMMIT_OBSERVED" } },
+    });
     for (const actor of ["organizer-1", "buyer-B"]) await expect(adapter.readResale({ ...settlement, input: { ...settlement.input, actor } })).resolves.toMatchObject({
       observation: { body: { phase: "COMMITTED", trade_id: "trade-resale-A", settlement_id: "settle-resale", funds_executed: false } },
     });
@@ -164,6 +171,7 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     expect(empty.journal_entries).toBe(0);
     await through(journey, "market-pay");
     const stale = observed<"list_open_listings">(await adapter.readResale(list)).accepted_through;
+    expect(stale.journal_entries).toBe(5);
     const outcome = await journey.run("market-accept");
     expect(outcome).toMatchObject({ kind: "UNKNOWN", requestId: trace_id });
     if (!outcome || !trace_id || !firstReceipt) throw new Error("Missing acceptance trace or receipt");
@@ -172,9 +180,24 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     const identity = { actor: FIXTURE_ACTOR, subject, operation_id: outcome.operationId };
     const cut = observed<typeof query>(await adapter.readResale({ query, input: { ...identity, request_cut: true } }));
     expect(cut.body).toEqual({ status: "CUT_AVAILABLE", retry_granted: false });
+    expect(cut.accepted_through).toMatchObject({
+      generation: stale.generation, journal_entries: 6, logical_time_ms: stale.logical_time_ms,
+    });
+    expect(firstReceipt).toMatchObject({ logical_time_ms: stale.logical_time_ms, listing: { accepted_entries: 4 } });
+    for (const selector of [{ operation_id: outcome.operationId }, { trace_id }]) {
+      const input = { actor: FIXTURE_ACTOR, subject, ...selector, through: stale };
+      send.mockImplementationOnce((_url, init) => Promise.resolve(Response.json({
+        read_schema_version: "0.1", fixture_mode: "REFERENCE_IN_MEMORY",
+        query_digest: createHash("sha256").update(canonicalStringify({ query, input })).digest("hex"),
+        accepted_through: stale, body: { status: "ACCEPTED", retry_granted: false, receipt: firstReceipt },
+      }, { headers: echoIntegrationGateHeaders(init) })));
+      const callCount = send.mock.calls.length;
+      await expect(adapter.readResale({ query, input })).rejects.toMatchObject({ code: "GATE_STATUS" });
+      expect(send.mock.calls).toHaveLength(callCount + 1);
+      await expect(adapter.readResale({ query, input })).resolves.toMatchObject({ observation: unknown });
+    }
     for (const input of [
       { ...identity, through: empty },
-      { ...identity, through: stale },
       { ...identity, through: cut.accepted_through, actor: "wrong-actor" },
       { ...identity, through: cut.accepted_through, subject: { ...subject, id: "wrong-transfer" } },
       { ...identity, through: cut.accepted_through, operation_id: "wrong-operation" },
