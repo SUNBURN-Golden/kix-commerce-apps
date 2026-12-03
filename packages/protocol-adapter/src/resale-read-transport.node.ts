@@ -153,30 +153,56 @@ function recoverableSource(subject: Recovery["subject"]) {
   }
 }
 
+function validFixtureId(value: unknown): boolean {
+  return typeof value === "string" && value.length > 0 && [...value].length <= 100 && !hasSurroundingWhitespace(value);
+}
+
 function validListingFacts(listing: Record<string, unknown>): boolean {
   const { phase } = listing;
   if (typeof phase !== "string" || !listingPhases.has(phase)) return false;
+  const terminal = phase === "CLOSED" || phase === "CANCELLED";
   const transferred = phase === "TRANSFERRED" || phase === "CLOSED";
+  const open = !terminal && !transferred;
   const paid = phase === "PAYMENT_NOTED" || transferred;
   const { payment_ref: paymentReference, transfer_id: transferId } = listing;
   const validPaymentReference = typeof paymentReference === "string" && FIXTURE_PAYMENT_REF.test(paymentReference);
   const unbound = listing.settlement_id === null;
   const committed = listing.settlement_gate === "MOCK_COMMIT_OBSERVED";
-  if (listing.ownership_transferred !== transferred || unbound !== (listing.settlement_gate === "UNBOUND") ||
+  if (listing.terminal !== terminal || (!open && listing.expired === true) ||
+      (listing.attached === true && (!open || listing.expired === true)) ||
+      listing.ownership_transferred !== transferred || unbound !== (listing.settlement_gate === "UNBOUND") ||
       listing.mock_settlement_commit_observed !== committed) return false;
   if (paid ? !validPaymentReference : paymentReference !== null) return false;
   if (!transferred) return transferId === null && !committed;
-  return typeof transferId === "string" && transferId.length > 0 && [...transferId].length <= 100 &&
-    !hasSurroundingWhitespace(transferId) &&
-    typeof listing.version === "number" && Number.isSafeInteger(listing.version) &&
+  return validFixtureId(transferId) && typeof listing.version === "number" && Number.isSafeInteger(listing.version) &&
     Number.isSafeInteger(listing.version_after) && listing.version_after === listing.version + 1 &&
     committed === !unbound;
+}
+
+function validSettlementCommit(settlement: Record<string, unknown>): boolean {
+  return settlement.phase === "COMMITTED" ? validFixtureId(settlement.commit_movement_id) : settlement.commit_movement_id === null;
 }
 
 function cutCoversSubject(watermark: ResaleReadWatermark, view: Record<string, unknown>): boolean {
   // The subject's journal count is a lower bound. The gate checks the receipt's absolute position.
   const count = view.accepted_entries;
   return typeof count === "number" && count > 0 && count <= watermark.journal_entries;
+}
+
+function transferFitsCut(watermark: ResaleReadWatermark, listing: Record<string, unknown>, transferId: string, time: number): boolean {
+  // Adoption, listing, payment and acceptance each require a source entry.
+  // A positive clock and a settlement binding require their own entries too.
+  const clock = time > 0;
+  const bindingEntries = Number(listing.settlement_id !== null);
+  const minimum = 4 + Number(clock) + bindingEntries;
+  if (watermark.journal_entries !== minimum) return watermark.journal_entries > minimum;
+
+  // At the minimum there is no room for a hold or any other write. The
+  // listing counts list, payment, transfer and binding, plus subject ID overlaps.
+  const listingSubjects = [listing.listing_id, transferId];
+  const counted = 3 + bindingEntries + Number(listingSubjects.includes(listing.right_id)) +
+    Number(clock && listingSubjects.includes("clock"));
+  return listing.accepted_entries === counted;
 }
 
 function validRecoveredTransfer(receipt: Record<string, unknown>, listing: Record<string, unknown>, transferId: string): boolean {
@@ -217,7 +243,7 @@ function validRecovery(pin: GateDocument, input: Recovery, watermark: ResaleRead
     const schema = response && schemaOf(response).properties?.body;
     const { settlement } = receipt;
     return !!schema && isRecord(settlement) && matchesReadSchema(settlement, schema, schemas) &&
-      settlement.settlement_id === id && cutCoversSubject(watermark, settlement);
+      settlement.settlement_id === id && validSettlementCommit(settlement) && cutCoversSubject(watermark, settlement);
   }
   const time = receipt.logical_time_ms;
   if (typeof time !== "number" || !Number.isSafeInteger(time) || time < 0 || time > (watermark.logical_time_ms ?? -1)) return false;
@@ -231,7 +257,7 @@ function validRecovery(pin: GateDocument, input: Recovery, watermark: ResaleRead
   if (!isRecord(listing) || !matchesReadSchema(listing, schemas.FixtureListing, schemas) ||
       listing.right_id !== right.right_id || !validListingFacts(listing) || !cutCoversSubject(watermark, listing)) return false;
   // The gate validates the signed cut against the absolute receipt position for any same-source read.
-  if (field === "transfer_id") return validRecoveredTransfer(receipt, listing, id);
+  if (field === "transfer_id") return transferFitsCut(watermark, listing, id, time) && validRecoveredTransfer(receipt, listing, id);
   // A released hold ID is absent from the post-write listing. The gate correlates it in the request digest.
   return listing[field] === id || (op === "release_hold" && listing[field] === null);
 }
@@ -268,8 +294,8 @@ function matchesPoint(request: Exclude<ResaleReadRequest<FixtureResaleRead>, { q
         body.entries.every(entry => entry.phase === "LISTED" && entry.expired === false) &&
         body.truncated === (body.next_cursor !== null);
     case "get_settlement":
-      return body.trade_id === request.input.listing_id ||
-        (request.input.listing_id === "listing-A" && body.settlement_id === "settle-resale" && body.trade_id === "trade-resale-A");
+      return validSettlementCommit(body) && (body.trade_id === request.input.listing_id ||
+        (request.input.listing_id === "listing-A" && body.settlement_id === "settle-resale" && body.trade_id === "trade-resale-A"));
   }
 }
 

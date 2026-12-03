@@ -247,6 +247,23 @@ Transfer recovery accepts a covering cut from any same-source read. The gate che
 
 All 12 hosted jobs succeeded at `8b2eb8383e1dbceab1b62ad54c5bdfa5f061dbbd`, including the stub and pinned live-gate jobs. Hosted CI for the working-tree fixes is pending publication. [Commerce apps CI run 47050062475](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47050062475)
 
+### Review fixes after `7813251`
+
+Fresh readers reject the genuine historical transfer receipt paired with the signed five-entry cut. Adoption, listing, payment, transfer and the positive resale clock account for five source entries. For the historical fixture IDs, only listing, payment and transfer contribute to the listing's count in such a journal. The receipt counts four listing entries, so it needs at least six source entries. The live gate returns `UNKNOWN` through five and the first `ACCEPTED` receipt through six for both the operation ID and trace ID. The gate checks the absolute position at every cut. Covering cuts from the four same-source reads continue to work on a fresh reader. Each read takes one exchange and grants zero retry authority. [Pinned listing journal count](https://github.com/SUNBURN-Golden/kix-protocol/blob/621f2e262ebb309e9c5534711a207007e3274aee/reference/booking_resale_admission/resale_fsm.py#L1068) · [Pinned absolute cut check](https://github.com/SUNBURN-Golden/kix-protocol/blob/621f2e262ebb309e9c5534711a207007e3274aee/integration_gate/resale_reads.py#L275)
+
+`get_listing` requires `CLOSED` and `CANCELLED` to be terminal and allows attachment only in a non-expired open phase. `get_settlement` requires a valid `commit_movement_id` for `COMMITTED` and null before commit. The same validators apply to listing and settlement views in recovery receipts. Contradictory responses fail with `GATE_STATUS` after one exchange. Genuine cancellation, captured settlement, committed settlement and historical null settlement pass through the pinned gate. [Pinned listing view](https://github.com/SUNBURN-Golden/kix-protocol/blob/621f2e262ebb309e9c5534711a207007e3274aee/reference/booking_resale_admission/resale_fsm.py#L1097) · [Pinned commit transition](https://github.com/SUNBURN-Golden/kix-protocol/blob/621f2e262ebb309e9c5534711a207007e3274aee/reference/settlement_f01_f03/settlement_fsm.py#L228)
+
+| Check | Local result |
+| --- | --- |
+| Review regressions | All three reproduced at `7813251` and passed with the fixes. |
+| Reviewed loopback gate | All 3,375 adapter tests passed with `KIX_REQUIRE_GATE=1`, Node 24.22.1 and Python 3.12.15 at Protocol `621f2e262ebb309e9c5534711a207007e3274aee`. Node 22.23.5 passed 3,373 and skipped the two Node 24 verifier executions. |
+| Stub | Node 22.23.5 passed 3,268 adapter, 1,784 web and six cold-shell tests with `KIX_REQUIRE_GATE=0`. |
+| Manifest and provenance | The pinned checkout and staged vendored verifier passed with SHA-256 `a3fe9d4a96ee4d27881423f88de104aa77e44000c14890e75662e76f7d205bbe`. All 208 documented hashes and all 42 `PIN_FACTS` entries matched. The locked bindings matched `origin/main` byte for byte. |
+| Build and browser bundle | Typechecks and build passed on Node 22.23.5. Web total gzip was 757,228 bytes against the 802,884-byte cap. All nine Chrome budget tests passed. The browser asset scan found zero Node resale routes or grant markers. |
+| Static and coverage checks | Lint, the import-cycle check, the dependency gate and all coverage floors passed. |
+
+All 12 hosted jobs succeeded at published head `7813251a55cca126b849d5a37d2bc6a1221cca6d`, including the stub, reviewed gate, browser journeys, accessibility and bundle budget jobs. Hosted verification of the working-tree fixes is pending publication. [Commerce apps CI run 47054181261](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47054181261)
+
 ## Vendored file checksums
 
 Paths are relative to `packages/protocol-adapter/vendor/`. The 42 `PIN_FACTS` entries match the pinned checkout and the vendored copies. The remaining producer bytes match the same checkout. The declaration projections and consumer provenance ledgers are marked Commerce-derived.
