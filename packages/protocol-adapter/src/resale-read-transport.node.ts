@@ -13,10 +13,10 @@ import { OPENAPI_CONTRACT_PIN } from "./openapi-contract-pin.js";
 import { enforceRemotePayloadGuards } from "./payload-guards.js";
 import { isRecord } from "./record.js";
 import {
-  hasSurroundingWhitespace,
   type FixtureResaleRead, type ResaleReadInputs, type ResaleReadRequest, type ResaleReadResult, type ResaleReadWatermark,
 } from "./resale-market-reads.js";
 import { RESALE_READ_PATHS } from "./resale-read-paths.js";
+import { matchesReadSchema, parseReadInput, type Schema } from "./resale-read-schema.js";
 import { requireSdkPin } from "./sdk-pin.js";
 import { sha256Hex } from "./sha256.js";
 import { ProtocolError } from "./types.js";
@@ -48,28 +48,6 @@ export function verifyResaleReadGrant(manifestBytes = manifestRaw, sidecar = sid
   }
 }
 
-type Schema = {
-  $ref?: string;
-  type?: string | string[];
-  const?: unknown;
-  enum?: unknown[];
-  required?: string[];
-  properties?: Record<string, Schema>;
-  additionalProperties?: boolean;
-  allOf?: Schema[];
-  oneOf?: Schema[];
-  if?: Schema;
-  then?: Schema;
-  else?: Schema;
-  not?: Schema;
-  minimum?: number;
-  maximum?: number;
-  minLength?: number;
-  maxLength?: number;
-  pattern?: string;
-  items?: Schema;
-  maxItems?: number;
-};
 type Content = { content: { "application/json": { schema: Schema } } };
 type ReadOperation = {
   operationId: string;
@@ -93,48 +71,7 @@ function qualifiedDocument(): GateDocument {
   return document;
 }
 
-const jsonType = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 const schemaOf = (content: Content) => content.content["application/json"].schema;
-
-/** Validates the OpenAPI read schema vocabulary, including conditional watermark fields. */
-function matches(value: unknown, schema: Schema, components: Record<string, Schema>): boolean {
-  const check = (child: Schema) => matches(value, child, components);
-  if (schema.$ref !== undefined) {
-    const name = /^#\/components\/schemas\/(\w+)$/.exec(schema.$ref)?.[1];
-    const referenced = name && Object.hasOwn(components, name) ? components[name] : undefined;
-    if (!referenced || !check(referenced)) return false;
-  }
-  if (Object.hasOwn(schema, "const") && value !== schema.const) return false;
-  if (schema.enum && !schema.enum.includes(value)) return false;
-  if (schema.type && ![schema.type].flat().some(type =>
-    type === "integer" ? Number.isSafeInteger(value) : type === jsonType(value))) return false;
-  if (schema.allOf && !schema.allOf.every(check)) return false;
-  if (schema.oneOf && schema.oneOf.filter(check).length !== 1) return false;
-  if (schema.not && check(schema.not)) return false;
-  if (schema.if) {
-    const condition = check(schema.if) ? schema.then : schema.else;
-    if (condition && !check(condition)) return false;
-  }
-  if (isRecord(value)) {
-    if (schema.required?.some(key => !Object.hasOwn(value, key))) return false;
-    return Object.entries(value).every(([key, child]) => {
-      const property = schema.properties && Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;
-      return property ? matches(child, property, components) : schema.additionalProperties !== false;
-    });
-  }
-  if (typeof value === "string") {
-    // In Unicode mode this range matches only unpaired surrogates.
-    const length = [...value].length;
-    return !/[\uD800-\uDFFF]/u.test(value) && length >= (schema.minLength ?? 0) && length <= (schema.maxLength ?? Infinity) &&
-      (schema.pattern === undefined || new RegExp(schema.pattern, "u").test(value));
-  }
-  if (typeof value === "number") return value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
-  if (Array.isArray(value)) {
-    const { items } = schema;
-    return value.length <= (schema.maxItems ?? Infinity) && (!items || value.every(child => matches(child, items, components)));
-  }
-  return true;
-}
 
 function invalidResponse(trace: { requestId: string; correlationId: string }): never {
   throw new ProtocolError("Integration gate returned an invalid or miscorrelated resale read.", "GATE_STATUS", trace);
@@ -237,11 +174,17 @@ function matchesPoint(request: Exclude<ResaleReadRequest<FixtureResaleRead>, { q
       return isRecord(body.right) && body.right.right_id === request.input.right_id && body.right.holder_role === request.input.actor &&
         isRecord(body.ticket) && body.ticket.right_id === body.right.right_id && body.ticket.version === body.right.version &&
         body.ticket.holder_role === body.right.holder_role && body.ticket.active_listing_id === body.right.listing_id;
-    case "get_presentation":
-      return isRecord(body.right) && body.right.right_id === request.input.right_id && body.right.holder_role === request.input.actor &&
-        isRecord(body.presentation) && body.presentation.right_id === request.input.right_id &&
-        body.presentation.version === request.input.version && body.presentation.holder_role === request.input.holder_role &&
-        body.presentation.current_version === body.right.version && body.presentation.current_holder_role === body.right.holder_role;
+    case "get_presentation": {
+      const { right, presentation } = body;
+      const { actor, right_id, version, holder_role } = request.input;
+      if (!isRecord(right) || !isRecord(presentation)) return false;
+      const matchesCurrentRight = right.state === "ACTIVE" && right.listing_id === null &&
+        right.version === version && right.holder_role === holder_role;
+      return right.right_id === right_id && right.holder_role === actor && presentation.right_id === right_id &&
+        presentation.version === version && presentation.holder_role === holder_role &&
+        presentation.current_version === right.version && presentation.current_holder_role === right.holder_role &&
+        presentation.matches_current_right === matchesCurrentRight;
+    }
     case "list_open_listings":
       return Array.isArray(body.entries) && body.entries.length <= (request.input.limit ?? 20) &&
         body.entries.every(entry => entry.phase === "LISTED" && entry.expired === false) &&
@@ -301,21 +244,7 @@ export async function dispatchResaleRead<Q extends FixtureResaleRead>(
       operation["x-kix-transport"] !== "integration-gate" || operation["x-kix-production-endpoint"] !== false) {
     throw new ProtocolError("Resale read route differs from the pinned POST contract.", "NOT_BOUND");
   }
-  let serialized: string;
-  let input: ResaleReadInputs[Q];
-  try {
-    const requestSchema = schemaOf(operation.requestBody);
-    serialized = canonicalStringify(request.input);
-    input = JSON.parse(serialized);
-    if (!matches(input, requestSchema, pin.components.schemas)) throw new Error("schema");
-    const { actor, listing_id, right_id, holder_role, operation_id, trace_id, subject } = input as
-      Partial<ResaleReadInputs["get_listing"] & ResaleReadInputs["get_presentation"]> &
-      Partial<ResaleReadInputs["get_operation_recovery"]>;
-    if ([actor, listing_id, right_id, holder_role, operation_id, trace_id, ...Object.values(subject ?? {})]
-      .some(id => id !== undefined && hasSurroundingWhitespace(id))) throw new Error("identifier");
-  } catch {
-    throw new ProtocolError("Resale read input differs from the published request schema.", "READ_REQUEST_INVALID");
-  }
+  const { input, serialized } = parseReadInput(request.input, schemaOf(operation.requestBody), pin.components.schemas);
 
   const response = await exchange(path, {
     method: "POST", headers: { accept: "application/json", "content-type": "application/json" }, body: serialized,
@@ -324,7 +253,7 @@ export async function dispatchResaleRead<Q extends FixtureResaleRead>(
   enforceRemotePayloadGuards(body, true);
   scanFsmReceipt(body);
   const contract = operation.responses[status];
-  if (!contract || !isRecord(body) || !matches(body, schemaOf(contract), pin.components.schemas)) invalidResponse(trace);
+  if (!contract || !isRecord(body) || !matchesReadSchema(body, schemaOf(contract), pin.components.schemas)) invalidResponse(trace);
   if (status !== 200) return { kind: "REFUSED", query, status, error: body.error, retry_granted: false } as ResaleReadResult<Q>;
 
   if (body.status !== "UNKNOWN") {

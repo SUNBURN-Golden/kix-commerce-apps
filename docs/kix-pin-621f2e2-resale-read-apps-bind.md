@@ -143,6 +143,28 @@ On the pinned gate, a same-port restart leaves the old cut and original write tr
 | Web gzip budget | 755,626 bytes against the 802,884-byte cap. The built assets contained no Node resale transport or qualification code. |
 | Vendored provenance | All 208 checksums match the published PR body and the vendored files. All 42 PIN_FACTS entries also match the pinned checkout. The locked binding file matches main byte for byte. |
 
+### Review round 3
+
+The stub validates all six request schemas before looking up fixture state or recovery evidence. A regression compares the stub schemas directly with the pinned OpenAPI. Malformed requests return HTTP-style `400 READ_REQUEST_INVALID` with zero retry authority.
+
+Stub recovery accounts for operation IDs and request traces in the same 2,048-slot budget as the gate. It models request-trace capacity internally and exposes recovery through operation IDs. Fresh writes can still advance fixture state after the budget fills. Recovery for an unretained operation ID returns `UNKNOWN` even through a valid cut, and the write preserves existing recovery evidence.
+
+The Node adapter checks `matches_current_right` against the returned right state, listing association, version and holder. An inconsistent response fails with `GATE_STATUS` after one exchange. The pinned gate's current and stale presentation results pass the check.
+
+All jobs in the previous published run completed successfully at `d768fc4d7530c6b037cee833d349e90e3d5cb7c3`, including the stub, reviewed-gate, browser, accessibility and budget jobs. Round 3 was verified in the working tree and still requires hosted CI on its published revision. [Commerce apps CI run 47023502942](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47023502942)
+
+| Check | Round 3 local result |
+| --- | --- |
+| Review regressions | All three reproduced against the previous source and passed with the fixes. The request schema comparison covered all six reads. |
+| Stub with `KIX_REQUIRE_GATE=0` | 3,268 adapter, 1,784 web and 6 cold-shell tests passed on Node 22.23.5. |
+| Reviewed loopback with `KIX_REQUIRE_GATE=1` | All 3,368 adapter tests passed on Node 24.22.1 and Python 3.12.15. Both manifest verifier layouts returned the pinned digest above. |
+| Chrome browser journeys | All 281 tests passed across 54 files on the rerun, including 33 resale cases. The ledger recorded zero non-loopback requests, non-GET requests and application network calls. |
+| Static checks | Typecheck, browser test typecheck, build, lint, import cycles, coverage floors and the dependency gate passed. |
+| Web gzip budget | 757,203 bytes against the 802,884-byte cap. The JavaScript asset scan found no Node resale route, grant or pin-verification markers. |
+| Vendored provenance | All 208 documented hashes, 42 PIN_FACTS entries and 203 producer Git blobs matched. `commerce-bindings.ts` matched `origin/main` byte for byte. |
+
+Earlier local runs had intermittent stub and gate test timeouts. One receipt-copy browser test timed out during a recorded 112,887 ms host clock jump. The full reruns passed with the repository timeouts and retries.
+
 ## Vendored file checksums
 
 Paths are relative to `packages/protocol-adapter/vendor/`. The 42 `PIN_FACTS` entries match the pinned checkout and the vendored copies. The remaining producer bytes match the same checkout. The declaration projections and consumer provenance ledgers are marked Commerce-derived.

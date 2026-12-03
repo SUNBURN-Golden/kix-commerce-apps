@@ -1,11 +1,11 @@
 import { commandFor, type CommerceJourneyCall, type JourneyProof } from "./commerce-journey-command.js";
 import type { CommerceJourneyCases } from "./commerce-journey-stub.js";
 import { FSM_COMMANDS } from "./commerce-journey-fixture.js";
-import {
-  hasSurroundingWhitespace,
-  type FixtureListing, type FixtureResaleRead, type ListingSummary, type ResaleReadBodies, type ResaleReadInputs,
-  type ResaleReadRequest, type ResaleReadResult, type ResaleReadWatermark,
+import type {
+  FixtureListing, FixtureResaleRead, ListingSummary, ResaleReadBodies, ResaleReadInputs,
+  ResaleReadRequest, ResaleReadResult, ResaleReadWatermark,
 } from "./resale-market-reads.js";
+import { parseReadInput, type Schema } from "./resale-read-schema.js";
 import { sha256Hex } from "./sha256.js";
 import { ProtocolError, type ResaleCaseView } from "./types.js";
 
@@ -14,7 +14,41 @@ type Recovery = ResaleReadInputs["get_operation_recovery"];
 type FixtureRead = ResaleReadRequest<FixtureResaleRead>;
 type Accepted = { actor: string; subject: Recovery["subject"]; source: Source; position: number; proof: JourneyProof };
 type Command = ReturnType<typeof commandFor>;
-const RECOVERY_RECEIPTS = 128; // Pinned integration gate's shared resale and settlement limit.
+// Pinned integration gate limits shared by both recovery sources.
+const RECOVERY_RECEIPTS = 128;
+const RECOVERY_IDENTITIES = 2048;
+
+const identifier = { type: "string", minLength: 1, maxLength: 100 };
+const natural = { type: "integer", minimum: 0 };
+const listingLimit = { type: "integer", minimum: 1, maximum: 100, default: 20 };
+const fixedString = (length: number) => ({ type: "string", minLength: length, maxLength: length });
+const closedObject = (required: Record<string, Schema>, optional: Record<string, Schema> = {}): Schema => ({
+  type: "object", additionalProperties: false, properties: { ...required, ...optional }, required: Object.keys(required),
+});
+const watermarkInput = closedObject({
+  source: identifier, generation: fixedString(32), journal_entries: natural, token: fixedString(64),
+}, { logical_time_ms: natural });
+const pointRequest = (required: Record<string, Schema> = {}, optional: Record<string, Schema> = {}) =>
+  closedObject({ actor: identifier, ...required }, { minimum_watermark: watermarkInput, ...optional });
+
+/** Request shapes from the pinned OpenAPI, used only by the in-process stub. */
+export const STUB_RESALE_REQUEST_SCHEMAS = {
+  list_open_listings: pointRequest({}, { limit: listingLimit, cursor: fixedString(54) }),
+  get_listing: pointRequest({ listing_id: identifier }),
+  get_right: pointRequest({ right_id: identifier }),
+  get_presentation: pointRequest({ right_id: identifier, version: natural, holder_role: identifier }),
+  get_settlement: pointRequest({ listing_id: identifier }),
+  get_operation_recovery: {
+    ...closedObject({ actor: identifier, subject: closedObject({ action: identifier, field: identifier, id: identifier }) }, {
+      through: watermarkInput, request_cut: { type: "boolean", const: true }, operation_id: identifier,
+      trace_id: { ...identifier, maxLength: 64 },
+    }),
+    allOf: [
+      { oneOf: [{ required: ["operation_id"] }, { required: ["trace_id"] }] },
+      { oneOf: [{ required: ["through"] }, { required: ["request_cut"] }] },
+    ],
+  },
+} satisfies Record<FixtureResaleRead, Schema>;
 
 function listingSummary(listing: ResaleCaseView): ListingSummary {
   const amount = listing.fixtureAmount;
@@ -46,6 +80,7 @@ export class StubResaleReads {
   private logicalTime = 0;
   private readonly listed = new Set<string>();
   private readonly attempts = new Map<string, { fingerprint: string; receiptNumber?: number } | null>();
+  private identitySlotsUsed = 0;
   private readonly receipts = new Map<number, Accepted>();
   private readonly cuts = new Map<string, ResaleReadWatermark>();
   private readonly cursors = new Map<string, { actor: string; limit: number; position: number; offset: number }>();
@@ -54,21 +89,28 @@ export class StubResaleReads {
 
   constructor(private readonly stores: () => CommerceJourneyCases | undefined) {}
 
-  recordAttempt(call: CommerceJourneyCall): Command {
+  recordAttempt(call: CommerceJourneyCall) {
     const command = commandFor(call);
     const { operationId, actor, action, body } = command;
     const fingerprint = JSON.stringify([actor, action, body]);
     const prior = this.attempts.get(operationId);
     if (prior === undefined) {
-      this.attempts.set(operationId, { fingerprint });
+      if (this.identitySlotsUsed < RECOVERY_IDENTITIES) {
+        this.attempts.set(operationId, { fingerprint });
+        this.identitySlotsUsed++;
+      }
     } else if (prior && prior.fingerprint !== fingerprint) {
       // Keep an ambiguous identity fenced even if the conflicting write is refused.
       this.attempts.set(operationId, null);
     }
-    return command;
+    // The gate reserves operation IDs first, then a fresh request trace even for refused attempts.
+    // The stub has no HTTP trace to expose, but accounts for its slot so recovery saturates at the same point.
+    const traceRetained = this.identitySlotsUsed < RECOVERY_IDENTITIES;
+    if (traceRetained) this.identitySlotsUsed++;
+    return { command, traceRetained };
   }
 
-  record({ operationId, action, actor, body }: Command, proof: JourneyProof): void {
+  record({ operationId, action, actor, body }: Command, proof: JourneyProof, traceRetained: boolean): void {
     if (action === "reservation_register_show") this.showOrganizers.set(String(body.show_id), String(body.organizer_role));
     if (action === "settlement_initiate") this.debtors.set(String(body.settlement_id), String(body.debtor_role));
     if (action === "resale_list_resale") this.listed.add(String(body.listing_id));
@@ -77,6 +119,9 @@ export class StubResaleReads {
     if (!source) return;
     const position = ++this.positions[source];
     if (source === "resale") this.cursors.clear();
+    const attempt = this.attempts.get(operationId);
+    const recordsFirstReceipt = attempt && attempt.receiptNumber === undefined;
+    if (!traceRetained && !recordsFirstReceipt) return;
     const receiptNumber = this.positions.resale + this.positions.settlement;
     const field = FSM_COMMANDS[action][0];
     const id = String(body[field] ?? source);
@@ -85,9 +130,8 @@ export class StubResaleReads {
       const oldest = this.receipts.keys().next();
       if (!oldest.done) this.receipts.delete(oldest.value);
     }
-    const attempt = this.attempts.get(operationId);
     // Keep the first receipt number after eviction so this identity cannot resolve to a newer write.
-    if (attempt && attempt.receiptNumber === undefined) attempt.receiptNumber = receiptNumber;
+    if (recordsFirstReceipt) attempt.receiptNumber = receiptNumber;
   }
 
   private watermark(source: Source): ResaleReadWatermark {
@@ -106,22 +150,22 @@ export class StubResaleReads {
   }
 
   read(request: FixtureRead): ResaleReadResult<FixtureResaleRead> {
-    const { query, input } = request;
-    if (typeof input?.actor !== "string" || !input.actor || input.actor.trim() !== input.actor) {
-      throw new ProtocolError("Invalid resale fixture actor.", "READ_REQUEST_INVALID");
-    }
+    const query = request.query;
+    if (!Object.hasOwn(STUB_RESALE_REQUEST_SCHEMAS, query)) throw new ProtocolError("Resale read is outside the fixture port.", "NOT_BOUND");
     const refused = (status: number, error: string) =>
       ({ kind: "REFUSED", query, status, error, retry_granted: false } as const);
+    let validated: FixtureRead;
+    try {
+      const { input } = parseReadInput(request.input, STUB_RESALE_REQUEST_SCHEMAS[query]);
+      validated = { query, input } as FixtureRead;
+    } catch {
+      return refused(400, "READ_REQUEST_INVALID");
+    }
     const observed = (body: ResaleReadBodies[FixtureResaleRead], cut: ResaleReadWatermark) =>
       ({ kind: "FIXTURE_ONLY", query, source: "stub", observation: { body, accepted_through: { ...cut } } } as ResaleReadResult<FixtureResaleRead>);
-    if (query === "get_operation_recovery") {
-      const hasCut = Object.hasOwn(input, "through");
-      const requestsCut = Object.hasOwn(input, "request_cut");
-      if (Object.hasOwn(input, "operation_id") === Object.hasOwn(input, "trace_id") ||
-          hasCut === requestsCut || (requestsCut && input.request_cut !== true)) {
-        return refused(400, "READ_REQUEST_INVALID");
-      }
-      const unknown = { kind: "FIXTURE_ONLY", query, source: "stub", observation: { status: "UNKNOWN", retry_granted: false } } as const;
+    if (validated.query === "get_operation_recovery") {
+      const { input } = validated;
+      const unknown = { kind: "FIXTURE_ONLY", query: validated.query, source: "stub", observation: { status: "UNKNOWN", retry_granted: false } } as const;
       const receiptNumber = input.operation_id ? this.attempts.get(input.operation_id)?.receiptNumber : undefined;
       const receipt = receiptNumber === undefined ? undefined : this.receipts.get(receiptNumber);
       if (!receipt || receipt.actor !== input.actor ||
@@ -132,21 +176,16 @@ export class StubResaleReads {
         ? observed({ status: "ACCEPTED", retry_granted: false, receipt: { ...receipt.proof } }, input.through)
         : unknown;
     }
-    if (query === "get_presentation") {
-      const { holder_role, version } = input;
-      if (!Number.isSafeInteger(version) || version < 0 || typeof holder_role !== "string" ||
-          !holder_role || [...holder_role].length > 100 || /[\uD800-\uDFFF]/u.test(holder_role) ||
-          hasSurroundingWhitespace(holder_role)) return refused(400, "READ_REQUEST_INVALID");
-    }
+    const { input } = validated;
     const source = query === "get_settlement" ? "settlement" : "resale";
     if (input.minimum_watermark && !this.covers(source, input.minimum_watermark)) {
       return refused(422, "READ_WATERMARK_UNMET");
     }
     const cases = this.stores();
     const watermark = this.watermark(source);
-    if (query === "list_open_listings") {
-      const limit = input.limit ?? 20;
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) return refused(400, "READ_REQUEST_INVALID");
+    if (validated.query === "list_open_listings") {
+      const { input } = validated;
+      const limit = input.limit ?? listingLimit.default;
       const cursor = input.cursor ? this.cursors.get(input.cursor) : undefined;
       if (input.cursor !== undefined && (!cursor || cursor.actor !== input.actor || cursor.limit !== limit ||
           cursor.position !== watermark.journal_entries)) return refused(422, "READ_CURSOR_REFUSED");
@@ -162,14 +201,14 @@ export class StubResaleReads {
     const notFound = refused(404, "NOT_FOUND");
     if (!cases) return notFound;
     try {
-      switch (query) {
+      switch (validated.query) {
         case "get_listing": {
-          const listing = cases.resale.view(input.listing_id);
+          const listing = cases.resale.view(validated.input.listing_id);
           if (listing.sellerRole !== input.actor && (!listing.ownershipTransferred || listing.holderRole !== input.actor)) return notFound;
           return observed(listingView(listing), watermark);
         }
         case "get_settlement": {
-          const listing = cases.resale.view(input.listing_id);
+          const listing = cases.resale.view(validated.input.listing_id);
           if (!listing.settlementId) return notFound;
           const settlement = cases.settlement.view(listing.settlementId);
           if (input.actor !== this.debtors.get(listing.settlementId) && input.actor !== this.showOrganizers.get(listing.showId)) return notFound;
@@ -179,18 +218,18 @@ export class StubResaleReads {
         }
         case "get_right":
         case "get_presentation": {
+          const { input } = validated;
           const ticket = cases.resale.viewRight(input.right_id);
           if (ticket.holderRole !== input.actor) return notFound;
           const identity = { right_id: ticket.rightId, holder_role: ticket.holderRole, version: ticket.version };
           const right = { ...identity, listing_id: ticket.activeListingId };
-          if (query === "get_right") return observed({ right, ticket: { ...identity, active_listing_id: ticket.activeListingId } }, watermark);
-          return observed({ right, presentation: { right_id: ticket.rightId, version: input.version, holder_role: input.holder_role,
+          if (validated.query === "get_right") return observed({ right, ticket: { ...identity, active_listing_id: ticket.activeListingId } }, watermark);
+          const { version, holder_role } = validated.input;
+          return observed({ right, presentation: { right_id: ticket.rightId, version, holder_role,
             current_version: ticket.version, current_holder_role: ticket.holderRole,
-            matches_current_right: ticket.eligible && ticket.version === input.version && ticket.holderRole === input.holder_role,
+            matches_current_right: ticket.eligible && ticket.version === version && ticket.holderRole === holder_role,
             venue_credential_reissued: false, admission_routing_production: false } }, watermark);
         }
-        default:
-          throw new ProtocolError("Resale read is outside the fixture port.", "NOT_BOUND");
       }
     } catch (error) {
       if (error instanceof ProtocolError && ["UNKNOWN_LISTING", "UNKNOWN_RIGHT", "UNKNOWN_SETTLEMENT"].includes(error.code ?? "")) return notFound;

@@ -10,6 +10,7 @@ import { StubProtocolAdapter } from "../src/stub-adapter.js";
 import { dispatchResaleRead as browserRead } from "../src/adapter-transport.browser.js";
 import { PRODUCT_RESALE_READS, type ResaleReadRequest } from "../src/resale-market-reads.js";
 import { RESALE_READ_PATHS } from "../src/resale-read-paths.js";
+import { STUB_RESALE_REQUEST_SCHEMAS } from "../src/resale-read-stub.js";
 import { ResaleRecoveryAttempts, verifyResaleReadGrant } from "../src/resale-read-transport.node.js";
 import { fixtureJourney, through } from "./support/resale-journey.js";
 
@@ -53,6 +54,14 @@ describe("resale read qualification and exchange", () => {
     }
     expect(PRODUCT_RESALE_READS).toHaveLength(7);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("uses the exact pinned request schemas in the stub", () => {
+    const pin = JSON.parse(readFileSync(new URL("../vendor/kix-protocol.integration-gate.openapi.json", import.meta.url), "utf8"));
+    const schemas = Object.fromEntries(Object.entries(RESALE_READ_PATHS).map(([query, path]) => [
+      query, pin.paths[path].post.requestBody.content["application/json"].schema,
+    ]));
+    expect(STUB_RESALE_REQUEST_SCHEMAS).toEqual(schemas);
   });
 
   it("refuses unpaired Unicode surrogates before sending the read", async () => {
@@ -156,6 +165,46 @@ describe("resale read qualification and exchange", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
+  it("only accepts a presentation match for the current holder and version of an active unlisted right", async () => {
+    const query = "get_presentation";
+    const current = { actor: "buyer-2", right_id: "issue-1", holder_role: "buyer-2", version: 2 };
+    const right = {
+      right_id: current.right_id, show_id: "show-1", holder_role: current.actor, state: "ACTIVE", version: 2,
+      listing_id: null, admission_id: null, last_payment: null, last_payer: null, last_amount: null, generation: 1, slot: 0,
+    };
+    const send = vi.fn<typeof fetch>();
+    const adapter = new HttpProtocolAdapter(base, send);
+    const read = (input = current, currentRight: { state: string; listing_id: string | null } = right, matches = true) => {
+      const query_digest = createHash("sha256").update(JSON.stringify({ input: {
+        actor: input.actor, holder_role: input.holder_role, right_id: input.right_id, version: input.version,
+      }, query })).digest("hex");
+      send.mockClear().mockImplementationOnce((_url, init) => Promise.resolve(Response.json({
+        ...observation, query_digest, body: {
+          ...Object.fromEntries(FSM_BASE_KEYS.resale.map(key => [key, false])),
+          applied: "view_presentation", external_marketplace: "UNSUPPORTED", external_payment: "UNSUPPORTED",
+          lifecycle_authority: "IN_MEMORY_FSM", logical_time_ms: 1_000_000, provenance: "MOCK_GATE_ONLY", right: { ...right, ...currentRight },
+          presentation: { right_id: input.right_id, holder_role: input.holder_role, version: input.version,
+            current_holder_role: right.holder_role, current_version: right.version, matches_current_right: matches,
+            venue_credential_reissued: false, admission_routing_production: false },
+        },
+      }, { headers: echoIntegrationGateHeaders(init) })));
+      return adapter.readResale({ query, input });
+    };
+
+    await expect(read()).resolves.toMatchObject({ kind: "FIXTURE_ONLY" });
+    await expect(read({ ...current, version: 1 }, right, false)).resolves.toMatchObject({ kind: "FIXTURE_ONLY" });
+    for (const reply of [
+      () => read({ ...current, version: 1 }),
+      () => read({ ...current, holder_role: "buyer-1" }),
+      () => read(current, { ...right, state: "CONSUMED" }),
+      () => read(current, { ...right, listing_id: "list-1" }),
+      () => read(current, right, false),
+    ]) {
+      await expect(reply()).rejects.toMatchObject({ code: "GATE_STATUS" });
+      expect(send).toHaveBeenCalledOnce();
+    }
+  });
+
   it("refuses one redirect response and makes zero requests to its target", async () => {
     const received: string[] = [];
     const server = createServer((request, response) => {
@@ -211,6 +260,42 @@ describe("resale read qualification and exchange", () => {
     const send = vi.fn();
     await expect(browserRead(list, send)).resolves.toMatchObject({ kind: "NOT_BOUND", reason: "Fixture HTTP reads require Node loopback." });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("refuses malformed stub requests before issuing a read or using recovery evidence", async () => {
+    const adapter = new StubProtocolAdapter();
+    await adapter.advanceCommerceJourney({ step: "resale-clock", operationId: "clock", idempotencyKey: "key-clock", links: {} });
+    const query = "get_operation_recovery";
+    const selector = { actor: FIXTURE_ACTOR, operation_id: "clock", subject: { action: "resale_set_clock", field: "subject_id", id: "clock" } };
+    const cut = await adapter.readResale({ query, input: { ...selector, request_cut: true } });
+    if (cut.kind !== "FIXTURE_ONLY" || !("body" in cut.observation)) throw new Error("Expected a stub recovery cut");
+    const through = cut.observation.accepted_through;
+    await expect(adapter.readResale({ query, input: { ...selector, through } })).resolves.toMatchObject({
+      observation: { body: { status: "ACCEPTED", retry_granted: false } },
+    });
+    await expect(adapter.readResale({ ...list, input: { actor: "🎫".repeat(100) } })).resolves.toMatchObject({ kind: "FIXTURE_ONLY" });
+
+    for (const request of [
+      { ...list, input: { actor: "🎫".repeat(101) } },
+      { ...list, input: { actor: "\u001cviewer" } },
+      { ...list, input: { actor: "\ud800" } },
+      { ...list, input: { ...list.input, cursor: "short" } },
+      { ...list, input: { ...list.input, limit: null } },
+      { ...list, input: { ...list.input, minimum_watermark: { ...through, extra: true } } },
+      { query: "get_listing", input: { ...list.input, listing_id: "" } },
+      { query: "get_right", input: { ...list.input } },
+      { query: "get_presentation", input: { ...list.input, right_id: "right", holder_role: "viewer", version: -1 } },
+      { query: "get_settlement", input: { ...list.input, listing_id: "listing", settlement_id: "unlisted" } },
+      { query, input: { ...selector, through, subject: { ...selector.subject, extra: true } } },
+      { query, input: { ...selector, through, subject: null } },
+      { query, input: { ...selector, through, trace_id: "trace" } },
+      { query, input: { ...selector, through, request_cut: true } },
+      { query, input: { actor: selector.actor, subject: selector.subject, trace_id: "x".repeat(65), request_cut: true } },
+    ]) {
+      await expect(adapter.readResale(request as ResaleReadRequest)).resolves.toEqual({
+        kind: "REFUSED", query: request.query, status: 400, error: "READ_REQUEST_INVALID", retry_granted: false,
+      });
+    }
   });
 
   it.each([true, false])("fences stub recovery after a conflicting reservation attempt (show registered: %s)", async registered => {
@@ -271,6 +356,37 @@ describe("resale read qualification and exchange", () => {
     await expect(adapter.readResale({ query, input: { ...selector(1), through } })).resolves.toMatchObject({
       observation: { body: { status: "ACCEPTED", retry_granted: false } },
     });
+  });
+
+  it("keeps recovery UNKNOWN for a fresh write after the shared 2,048 identity slots fill", async () => {
+    const adapter = new StubProtocolAdapter();
+    const query = "get_operation_recovery";
+    const selector = (index: number) => ({
+      actor: FIXTURE_ACTOR, operation_id: `clock-${index}`,
+      subject: { action: "resale_set_clock", field: "subject_id", id: "clock" },
+    });
+    const write = (index: number) => adapter.advanceCommerceJourney({
+      step: "resale-clock", operationId: selector(index).operation_id, idempotencyKey: `key-${index}`, links: {},
+    });
+    const requestCut = (index: number) => adapter.readResale({ query, input: { ...selector(index), request_cut: true } });
+
+    for (let index = 0; index < 1023; index++) await write(index);
+    // An identical refused attempt uses a trace slot and preserves the operation ID's first receipt.
+    await expect(write(1022)).rejects.toThrow("duplicate attempt");
+    await write(1023); // The operation ID takes the final slot before the trace.
+    await expect(write(1024)).resolves.toMatchObject({ logical_time_ms: 1_000_000 });
+    const cut = await requestCut(1023);
+    if (cut.kind !== "FIXTURE_ONLY" || !("body" in cut.observation)) throw new Error("Expected a stub recovery cut");
+    expect(cut.observation.body).toEqual({ status: "CUT_AVAILABLE", retry_granted: false });
+    const through = cut.observation.accepted_through;
+    const unknown = { kind: "FIXTURE_ONLY", observation: { status: "UNKNOWN", retry_granted: false } };
+    await expect(requestCut(1024)).resolves.toMatchObject(unknown);
+    await expect(adapter.readResale({ query, input: { ...selector(1024), through } })).resolves.toMatchObject(unknown);
+    for (const index of [896, 1022, 1023]) {
+      await expect(adapter.readResale({ query, input: { ...selector(index), through } })).resolves.toMatchObject({
+        observation: { body: { status: "ACCEPTED", retry_granted: false } },
+      });
+    }
   });
 
   it("observes the stub sale through independent listed, paid, transfer, and unbound settlement facts", async () => {
