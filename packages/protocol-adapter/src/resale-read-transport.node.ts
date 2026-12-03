@@ -17,7 +17,7 @@ import {
   type FixtureResaleRead, type ResaleReadInputs, type ResaleReadRequest, type ResaleReadResult, type ResaleReadWatermark,
 } from "./resale-market-reads.js";
 import { RESALE_READ_PATHS } from "./resale-read-paths.js";
-import { hasSurroundingWhitespace, matchesReadSchema, parseReadInput, type Schema } from "./resale-read-schema.js";
+import { hasSurroundingWhitespace, matchesReadSchema, parseReadInput, sameReadWatermark, type Schema } from "./resale-read-schema.js";
 import { requireSdkPin } from "./sdk-pin.js";
 import { sha256Hex } from "./sha256.js";
 import { ProtocolError } from "./types.js";
@@ -84,6 +84,9 @@ type JournalPosition = Pick<ResaleReadWatermark, "generation" | "journal_entries
 type ObservedWrite = { step: FixtureStep; command: QualifiedCommand; trace: string; before?: JournalPosition; receiptDigest?: string };
 type FsmRoute = { machine: string; op: string; subject_field: string };
 let fsm: Record<string, FsmRoute> | undefined;
+// Readers on the same loopback origin can reuse a cut that proves the transfer exists.
+const transferCuts = new Map<string, ResaleReadWatermark>();
+const maxTransferCuts = 128;
 
 function verifyFsmCatalogue() {
   if (sha256Hex(fsmRaw) !== OPENAPI_INTEGRATION_GATE_PIN.fsmSourceSha256) {
@@ -96,6 +99,32 @@ function verifyFsmCatalogue() {
 export class ResaleRecoveryAttempts {
   private readonly attempts: ObservedWrite[] = [];
   private readonly positions = new Map<string, JournalPosition>();
+
+  constructor(private readonly origin: string) {}
+
+  private transferKey(transferId: string, watermark: ResaleReadWatermark): string {
+    return JSON.stringify([this.origin, watermark.generation, transferId]);
+  }
+
+  observeTransfer(transferId: string, watermark: ResaleReadWatermark): void {
+    const key = this.transferKey(transferId, watermark);
+    const previous = transferCuts.get(key);
+    if (previous && previous.journal_entries <= watermark.journal_entries) return;
+    transferCuts.set(key, { ...watermark });
+    if (transferCuts.size > maxTransferCuts) {
+      const oldest = transferCuts.keys().next();
+      if (!oldest.done) transferCuts.delete(oldest.value);
+    }
+  }
+
+  coversTransfer(transferId: string, watermark: ResaleReadWatermark): boolean {
+    const proven = transferCuts.get(this.transferKey(transferId, watermark));
+    if (!proven) return false;
+    if (watermark.journal_entries === proven.journal_entries) {
+      return sameReadWatermark(watermark, proven);
+    }
+    return watermark.journal_entries > proven.journal_entries && (watermark.logical_time_ms ?? -1) >= (proven.logical_time_ms ?? 0);
+  }
 
   observePosition({ source, generation, journal_entries }: ResaleReadWatermark): void {
     const previous = this.positions.get(source);
@@ -160,10 +189,11 @@ function validListingFacts(listing: Record<string, unknown>): boolean {
   if (listing.ownership_transferred !== transferred || unbound !== (listing.settlement_gate === "UNBOUND") ||
       listing.mock_settlement_commit_observed !== committed) return false;
   if (paid ? !validPaymentReference : paymentReference !== null) return false;
-  if (!transferred) return transferId === null;
+  if (!transferred) return transferId === null && !committed;
   return typeof transferId === "string" && transferId.length > 0 && [...transferId].length <= 100 &&
     !hasSurroundingWhitespace(transferId) &&
-    typeof listing.version === "number" && listing.version_after === listing.version + 1 &&
+    typeof listing.version === "number" && Number.isSafeInteger(listing.version) &&
+    Number.isSafeInteger(listing.version_after) && listing.version_after === listing.version + 1 &&
     committed === !unbound;
 }
 
@@ -173,26 +203,10 @@ function cutCoversSubject(watermark: ResaleReadWatermark, view: Record<string, u
   return typeof count === "number" && count > 0 && count <= watermark.journal_entries;
 }
 
-function transferFitsCut(listing: Record<string, unknown>, transferId: string, time: number, journalEntries: number): boolean {
-  const listingId = listing.listing_id;
-  // Adoption, listing, payment and transfer each added a resale journal entry.
-  const requiredSubjects = [listing.right_id, listingId, listingId, transferId];
-  if (listing.settlement_id !== null) requiredSubjects.push(listingId);
-  if (time > 0) requiredSubjects.push("clock");
-  if (journalEntries > requiredSubjects.length) return true;
-
-  // At the minimum journal size there are no other entries, such as a buyer hold.
-  // Adoption and clock entries only count toward the listing if their IDs coincide.
-  const listingEntries = requiredSubjects.filter(id => id === listingId || id === transferId).length;
-  return journalEntries === requiredSubjects.length && listing.accepted_entries === listingEntries;
-}
-
-function validRecoveredTransfer(receipt: Record<string, unknown>, listing: Record<string, unknown>, transferId: string,
-  time: number, journalEntries: number): boolean {
+function validRecoveredTransfer(receipt: Record<string, unknown>, listing: Record<string, unknown>, transferId: string): boolean {
   const { evidence } = receipt;
   if (listing.phase !== "TRANSFERRED" || !isRecord(evidence) || evidence.currency !== listing.currency ||
-      ![evidence.seller_due, evidence.organizer_due, evidence.platform_due].every(value => Number.isSafeInteger(value)) ||
-      !transferFitsCut(listing, transferId, time, journalEntries)) return false;
+      ![evidence.seller_due, evidence.organizer_due, evidence.platform_due].every(value => Number.isSafeInteger(value))) return false;
   try {
     verifyFirstFsmReceipt(receipt, "resale_accept_resale", { transfer_id: transferId });
     return true;
@@ -208,7 +222,7 @@ function validRecovery(pin: GateDocument, input: Recovery, watermark: ResaleRead
   if (!route || watermark.source !== route.source || watermark.journal_entries === 0) return false;
   if (body.status === "CUT_AVAILABLE") return input.request_cut === true;
   const receipt = body.receipt;
-  if (!input.through || canonicalStringify(watermark) !== canonicalStringify(input.through) || !isRecord(receipt)) return false;
+  if (!input.through || !sameReadWatermark(watermark, input.through) || !isRecord(receipt)) return false;
   const { source, op } = route;
   const action = input.subject.action;
   const base = FSM_BASE_KEYS[source];
@@ -240,7 +254,8 @@ function validRecovery(pin: GateDocument, input: Recovery, watermark: ResaleRead
   }
   if (!isRecord(listing) || !matchesReadSchema(listing, schemas.FixtureListing, schemas) ||
       listing.right_id !== right.right_id || !validListingFacts(listing) || !cutCoversSubject(watermark, listing)) return false;
-  if (field === "transfer_id") return validRecoveredTransfer(receipt, listing, id, time, watermark.journal_entries);
+  // The receipt exposes a subject count, which cannot place the transfer in the source journal.
+  if (field === "transfer_id") return attempts?.coversTransfer(id, watermark) === true && validRecoveredTransfer(receipt, listing, id);
   // A released hold ID is absent from the post-write listing. The gate correlates it in the request digest.
   return listing[field] === id || (op === "release_hold" && listing[field] === null);
 }
@@ -346,14 +361,21 @@ export async function dispatchResaleRead<Q extends FixtureResaleRead>(
   if (body.status !== "UNKNOWN") {
     const content = body.body as Record<string, unknown>;
     const watermark = body.accepted_through as ResaleReadWatermark;
-    // serialized is canonical JSON from the exact detached object being sent.
-    const digest = sha256Hex(canonicalStringify({ query, input }));
+    const digest = sha256Hex(`{"input":${serialized},"query":${JSON.stringify(query)}}`);
     const dispatched = { query, input } as ResaleReadRequest<FixtureResaleRead>;
-    if (body.query_digest !== digest || !(dispatched.query === "get_operation_recovery"
+    if (!Number.isSafeInteger(watermark.journal_entries) ||
+        (watermark.logical_time_ms !== undefined && !Number.isSafeInteger(watermark.logical_time_ms)) ||
+        body.query_digest !== digest || !(dispatched.query === "get_operation_recovery"
       ? validRecovery(pin, dispatched.input, watermark, content, attempts)
       : matchesPoint(dispatched, watermark, content))) invalidResponse(trace);
     if (dispatched.query !== "get_operation_recovery" || content.status === "CUT_AVAILABLE") {
       attempts?.observePosition(watermark);
+    }
+    if (dispatched.query === "get_listing" && typeof content.transfer_id === "string") {
+      attempts?.observeTransfer(content.transfer_id, watermark);
+    } else if (dispatched.query === "get_operation_recovery" && content.status === "CUT_AVAILABLE" &&
+        dispatched.input.subject.action === "resale_accept_resale") {
+      attempts?.observeTransfer(dispatched.input.subject.id, watermark);
     }
   }
   return { kind: "FIXTURE_ONLY", query, source: "integration-gate", observation: body } as ResaleReadResult<Q>;

@@ -5,7 +5,7 @@ import type {
   FixtureListing, FixtureResaleRead, ListingSummary, ResaleReadBodies, ResaleReadInputs,
   ResaleReadRequest, ResaleReadResult, ResaleReadWatermark,
 } from "./resale-market-reads.js";
-import { parseReadInput, type Schema } from "./resale-read-schema.js";
+import { parseReadInput, sameReadWatermark, type Schema } from "./resale-read-schema.js";
 import { sha256Hex } from "./sha256.js";
 import { ProtocolError, type ResaleCaseView } from "./types.js";
 
@@ -66,11 +66,6 @@ function listingView(listing: ResaleCaseView): FixtureListing {
     ownership_transferred: listing.ownershipTransferred, transfer_id: listing.transferId,
     settlement_id: listing.settlementId, settlement_gate: listing.settlementGate, funds_executed: false,
   };
-}
-
-function sameCut(left: ResaleReadWatermark, right: ResaleReadWatermark): boolean {
-  const keys = ["source", "generation", "journal_entries", "logical_time_ms", "token"] as const;
-  return keys.every(key => left[key] === right[key]);
 }
 
 /** Observations of the existing page-local journey stores. Watermarks and receipts are synthetic. */
@@ -146,7 +141,7 @@ export class StubResaleReads {
 
   private covers(source: Source, cut: ResaleReadWatermark): boolean {
     const issued = this.cuts.get(cut.token);
-    return issued !== undefined && issued.source === source && sameCut(issued, cut);
+    return issued !== undefined && issued.source === source && sameReadWatermark(issued, cut);
   }
 
   read(request: FixtureRead): ResaleReadResult<FixtureResaleRead> {

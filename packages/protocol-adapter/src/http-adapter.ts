@@ -121,7 +121,7 @@ export interface HttpProtocolAdapterOptions {
 export class HttpProtocolAdapter implements CommerceProtocol {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
-  private readonly recoveryAttempts = new ResaleRecoveryAttempts();
+  private readonly recoveryAttempts: ResaleRecoveryAttempts;
   readonly #fixtureEvidence = new WeakMap<CommerceJourneyCall, JourneyProof>();
 
   constructor(
@@ -131,6 +131,7 @@ export class HttpProtocolAdapter implements CommerceProtocol {
   ) {
     requireHttpPins();
     this.baseUrl = requireLoopbackBase(baseUrl);
+    this.recoveryAttempts = new ResaleRecoveryAttempts(this.baseUrl);
     const timeoutMs = options.timeoutMs ?? INTEGRATION_HTTP_TIMEOUT_MS;
     if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMER_MS) {
       throw new ProtocolError(

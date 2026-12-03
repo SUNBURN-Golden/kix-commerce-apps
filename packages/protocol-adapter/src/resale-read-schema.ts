@@ -1,5 +1,6 @@
-import { canonicalStringify } from "#kix-sdk-0/jsonschema";
+import { canonicalStringify, compareCodePoints } from "#kix-sdk-0/jsonschema";
 import { isRecord } from "./record.js";
+import type { ResaleReadWatermark } from "./resale-market-reads.js";
 import { ProtocolError } from "./types.js";
 
 export type Schema = {
@@ -27,6 +28,11 @@ export type Schema = {
 
 const jsonType = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 
+export function sameReadWatermark(left: ResaleReadWatermark, right: ResaleReadWatermark): boolean {
+  const keys = ["source", "generation", "journal_entries", "logical_time_ms", "token"] as const;
+  return keys.every(key => left[key] === right[key]);
+}
+
 /** Validates the OpenAPI read schema vocabulary, including conditional watermark fields. */
 export function matchesReadSchema(value: unknown, schema: Schema, components: Record<string, Schema> = {}): boolean {
   const check = (child: Schema) => matchesReadSchema(value, child, components);
@@ -38,7 +44,7 @@ export function matchesReadSchema(value: unknown, schema: Schema, components: Re
   if (Object.hasOwn(schema, "const") && value !== schema.const) return false;
   if (schema.enum && !schema.enum.includes(value)) return false;
   if (schema.type && ![schema.type].flat().some(type =>
-    type === "integer" ? Number.isSafeInteger(value) : type === jsonType(value))) return false;
+    type === "integer" ? Number.isInteger(value) : type === jsonType(value))) return false;
   if (schema.allOf && !schema.allOf.every(check)) return false;
   if (schema.oneOf && schema.oneOf.filter(check).length !== 1) return false;
   if (schema.not && check(schema.not)) return false;
@@ -75,10 +81,23 @@ export function hasSurroundingWhitespace(id: string): boolean {
     (first >= 0x1c && first <= 0x1f) || (last >= 0x1c && last <= 0x1f);
 }
 
+function serializeReadInput(value: unknown): string {
+  if (typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)) {
+    // The read gate expects integer JSON tokens and hashes their full decimal form.
+    return BigInt(value).toString();
+  }
+  if (isRecord(value)) {
+    const fields = Object.keys(value).sort(compareCodePoints).map(key =>
+      `${JSON.stringify(key)}:${serializeReadInput(value[key])}`);
+    return `{${fields.join(",")}}`;
+  }
+  return canonicalStringify(value);
+}
+
 /** Detach and validate the same input before a local observation or a loopback exchange. */
 export function parseReadInput<T>(value: T, schema: Schema, components?: Record<string, Schema>): { input: T; serialized: string } {
   try {
-    const serialized = canonicalStringify(value);
+    const serialized = serializeReadInput(value);
     const input = JSON.parse(serialized);
     if (!matchesReadSchema(input, schema, components)) throw new Error("schema");
     const { actor, listing_id, right_id, holder_role, operation_id, trace_id, subject } = input;

@@ -19,6 +19,8 @@ Review round 5 rejects an `ACCEPTED` reply through a cut observed before the tra
 
 Review round 6 preserves the original operation-ID receipt after an identical dispatch from a second adapter. Transfer recovery independently checks the minimum journal size implied by the receipt and rejects the historical five-entry cut for the sixth-entry transfer. Listing reads require a valid fixture payment reference in paid phases and a valid transfer ID before granting transferred-holder visibility.
 
+The fixes after `e8377cd` require a covering observation for transfer recovery, reject mock settlement commits before transfer, and accept presentation comparison versions above the JavaScript safe-integer limit when the number is representable. The extra-clock regression rejects a substituted transfer receipt at entry six and recovers it at entry seven through both selectors. Each read sends one request and grants zero retry authority.
+
 ## Bound reads (FIXTURE_ONLY)
 
 Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fixture `actor`. The gate is in memory.
@@ -50,7 +52,7 @@ Both modes return the typed refusal with the reason “Product and Protocol deci
 
 ## Verification
 
-The published head `8885b99a2f9040d4507cc991ee052c44893ea7d0` passed both required jobs. The reviewed-gate job checked out the pinned Protocol SHA above and ran with `KIX_REQUIRE_GATE=1`. Round 5 has local verification and awaits hosted CI on its published commit. [Stub job](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47033091608/job/144002503676) · [Reviewed-gate job](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47033091608/job/144002563852)
+The published head `e8377cd` passed all 12 jobs, including the required stub and reviewed-gate jobs. The reviewed-gate job checked out the pinned Protocol SHA above and ran with `KIX_REQUIRE_GATE=1`. The working-tree fixes await hosted CI on their published revision. [Commerce apps CI run 47040112102](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47040112102)
 
 ## Gate records
 

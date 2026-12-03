@@ -92,7 +92,7 @@ describe("resale read qualification and exchange", () => {
       applied: "set_clock", external_marketplace: "UNSUPPORTED", external_payment: "UNSUPPORTED",
       lifecycle_authority: "IN_MEMORY_FSM", logical_time_ms: 1_000_000, provenance: "MOCK_GATE_ONLY",
     };
-    const attempts = new ResaleRecoveryAttempts();
+    const attempts = new ResaleRecoveryAttempts(base);
     attempts.observePosition(watermark);
     const first = attempts.begin(step, command);
     first.dispatch("first-trace");
@@ -122,6 +122,9 @@ describe("resale read qualification and exchange", () => {
       { ...list, input: { actor: "viewer", limit: 101 } }, { ...list, input: { actor: " viewer" } },
       { ...list, input: { actor: "\u0085viewer" } }, { ...list, input: { actor: "viewer\u001c" } },
       { ...list, input: { actor: "viewer", productId: "demo-001" } }, { query: "get_listing", input: { actor: "viewer" } },
+      ...[-1, 1.25, Infinity].map(version => ({
+        query: "get_presentation", input: { ...list.input, right_id: "right", holder_role: "viewer", version },
+      })),
       ...[
         recovery, { ...recovery, request_cut: false }, { ...recovery, request_cut: true, through: watermark },
         { ...recovery, trace_id: "trace", request_cut: true }, { ...recovery, request_cut: true, subject: { ...recovery.subject, other: 1 } },
@@ -203,6 +206,7 @@ describe("resale read qualification and exchange", () => {
 
     await expect(read()).resolves.toMatchObject({ kind: "FIXTURE_ONLY" });
     await expect(read({ ...current, version: 1 }, right, false)).resolves.toMatchObject({ kind: "FIXTURE_ONLY" });
+    await expect(read({ ...current, version: 2 ** 53 }, right, false)).resolves.toMatchObject({ kind: "FIXTURE_ONLY" });
     for (const reply of [
       () => read({ ...current, version: 1 }),
       () => read({ ...current, holder_role: "buyer-1" }),
@@ -420,7 +424,7 @@ describe("resale read qualification and exchange", () => {
     await expect(adapter.readResale({ query: "get_settlement", input: listing.input })).resolves.toMatchObject({
       kind: "REFUSED", status: 404, error: "NOT_FOUND",
     });
-    for (const [version, matches] of [[0, false], [101, false], [2, true]] as const) {
+    for (const [version, matches] of [[0, false], [101, false], [2, true], [2 ** 53, false], [2 ** 80, false], [Number.MAX_VALUE, false]] as const) {
       await expect(adapter.readResale({
         query: "get_presentation", input: { actor: "buyer-2", right_id: "issue-1", holder_role: "buyer-2", version },
       })).resolves.toMatchObject({

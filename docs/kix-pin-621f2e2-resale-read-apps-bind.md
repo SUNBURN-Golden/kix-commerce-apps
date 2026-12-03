@@ -214,6 +214,24 @@ A reader can detect a contradiction between the transfer receipt and a five-entr
 | Build and browser budget | Build, typechecks, lint, cycle check and dependency gate passed. Web total gzip was 757,203 bytes against the 802,884-byte cap. All nine browser budget tests passed. The production browser assets contained zero Node resale route or qualification markers. |
 | Hosted CI | All 12 jobs passed at published head `431dd32f7c07887c34c5c965c7f536d085cb57c6`, including the stub and reviewed-gate jobs. Round 6 awaits CI on a published commit. [Commerce apps CI run 47036443070](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47036443070) |
 
+### Review fixes after `e8377cd`
+
+Transfer recovery requires evidence that the requested cut covers the transfer. Node records the earliest covering cut observed through `CUT_AVAILABLE` or a validated transferred listing, scoped to the loopback origin, gate generation and transfer ID. Adapters in the same Node process can share that evidence. A reader with an imported cut and no covering observation can explicitly request a fresh cut. The gate still validates the signed cut and correlates the original selector. With an extra qualified clock write at the same logical time, entry six is pre-transfer and the first transfer receipt belongs to entry seven. Both selectors return `UNKNOWN` through six on the gate. The adapter rejects a substituted `ACCEPTED` reply through that cut and uses one request per read. [Pinned absolute cut check](https://github.com/SUNBURN-Golden/kix-protocol/blob/621f2e262ebb309e9c5534711a207007e3274aee/integration_gate/resale_reads.py#L275)
+
+Listing reads reject a mock settlement commit claim before transfer. The reviewed gate still serves an uncommitted binding and transfers with either an observed mock commit or a null settlement binding. Both adapters accept nonnegative presentation versions representable as JavaScript numbers. The Node read transport sends the full decimal integer and computes the query digest over the same serialized input. The live and stub tests exercise `2 ** 53`, `2 ** 80` and `Number.MAX_VALUE` as stale comparisons.
+
+| Check | Local result |
+| --- | --- |
+| Reviewed loopback gate | 3,371 adapter tests passed on Node 24 with `KIX_REQUIRE_GATE=1` at Protocol `621f2e262ebb309e9c5534711a207007e3274aee`. All 25 focused read tests passed on Node 22 against the same checkout. |
+| Stub | Typecheck and build passed on Node 22. With `KIX_REQUIRE_GATE=0`, 3,268 adapter tests, 1,784 web tests and six cold-shell tests passed. |
+| Static and coverage checks | Browser test typecheck, lint, import-cycle check, dependency gate and coverage floors passed. The stub and coverage reruns passed with fewer workers and the existing timeouts. |
+| Manifest and provenance | The pinned checkout and staged vendored verifier returned `a3fe9d4a96ee4d27881423f88de104aa77e44000c14890e75662e76f7d205bbe`. All 42 `PIN_FACTS` hashes and 208 checksum rows matched. The locked bindings blob matched `origin/main`. |
+| Web bundle | Total gzip was 757,273 bytes under the 802,884-byte cap. All nine browser budget tests passed. The browser asset scan found zero Node resale route or qualification markers. |
+
+The focused browser run passed all 33 resale market cases. Its teardown reported the remaining full-suite matrix cells as incomplete because the run selected one test file.
+
+The prior published head `e8377cd` passed all 12 jobs. The working-tree fixes await hosted CI on their published revision. [Commerce apps CI run 47040112102](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47040112102)
+
 ## Vendored file checksums
 
 Paths are relative to `packages/protocol-adapter/vendor/`. The 42 `PIN_FACTS` entries match the pinned checkout and the vendored copies. The remaining producer bytes match the same checkout. The declaration projections and consumer provenance ledgers are marked Commerce-derived.
