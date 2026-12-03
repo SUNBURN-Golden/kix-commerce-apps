@@ -165,6 +165,22 @@ All jobs in the previous published run completed successfully at `d768fc4d7530c6
 
 Earlier local runs had intermittent stub and gate test timeouts. One receipt-copy browser test timed out during a recorded 112,887 ms host clock jump. The full reruns passed with the repository timeouts and retries.
 
+### Review round 4
+
+The Node adapter rejects recovery cuts at journal position zero. For an accepted receipt it also checks the resale clock and the subject's journal count when the receipt exposes one. The pinned gate validates the signed cut against the write's absolute journal position. Both recovery selectors require the complete first transfer receipt, including matching listing, right and transfer evidence. Recovery grants zero retry authority and leaves the journey fenced.
+
+`get_listing` checks that `ownership_transferred` agrees with the listing phase. Holder scope applies only in `TRANSFERRED` or `CLOSED`. The historical transferred listing still reports `settlement_id: null` and `settlement_gate: UNBOUND`.
+
+| Check | Round 4 result |
+| --- | --- |
+| Recovery regressions | The adapter rejected an empty cut, a cut below the subject's journal count, a receipt newer than the resale clock cut, and an operation-ID receipt missing listing, right or transfer evidence. The live gate returned the first receipt through both original selectors and recovered settlement initiation before binding. |
+| Listing regression | Contradictory listing phase and ownership responses failed with `GATE_STATUS` after one exchange. Genuine listed and transferred observations passed. |
+| Stub with `KIX_REQUIRE_GATE=0` | On Node 22.23.5, 3,268 adapter, 1,784 web and 6 cold-shell tests passed. |
+| Reviewed loopback with `KIX_REQUIRE_GATE=1` | All 3,368 adapter tests passed on Node 24.22.1 and Python 3.12.15 against Protocol `621f2e262ebb309e9c5534711a207007e3274aee`. Both manifest layouts verified the pinned digest. Node 22.23.5 passed 3,366 tests and skipped the two Node 24 verifier executions. |
+| Build and browser bundle | Typechecks, build, lint, cycle check and coverage floors passed. Web gzip was 757,203 bytes against the 802,884-byte cap. The built JavaScript contained no Node resale route or qualification markers. |
+| Vendored provenance | All 42 PIN_FACTS hashes, 203 producer Git blobs and 208 checksum rows matched. The published PR body and local draft carry the same checksum rows. The locked binding file matched `origin/main` byte for byte. |
+| Hosted CI | All 12 jobs succeeded at `8c17c86e99a1726b4fed1c59df537494253fd170`, including the stub and reviewed-gate jobs. Round 4 has local verification and awaits hosted CI on a published commit. [Commerce apps CI run 47029727304](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47029727304) |
+
 ## Vendored file checksums
 
 Paths are relative to `packages/protocol-adapter/vendor/`. The 42 `PIN_FACTS` entries match the pinned checkout and the vendored copies. The remaining producer bytes match the same checkout. The declaration projections and consumer provenance ledgers are marked Commerce-derived.

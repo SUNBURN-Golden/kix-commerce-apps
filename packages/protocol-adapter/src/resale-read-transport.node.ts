@@ -7,7 +7,7 @@ import sidecarRaw from "../vendor/kix-sdk-0/compat/manifests/manifest.commerce-r
 import profileRaw from "../vendor/kix-sdk-0/compat/profiles/commerce-resale-read-transport-1.profile.json?raw";
 import { canonicalStringify } from "#kix-sdk-0/jsonschema";
 import { FSM_BASE_KEYS, FSM_COMMANDS } from "./commerce-journey-fixture.js";
-import { scanFsmReceipt, verifyFsmReceipt } from "./commerce-journey-receipts.js";
+import { scanFsmReceipt, verifyFirstFsmReceipt, verifyFsmReceipt } from "./commerce-journey-receipts.js";
 import { OPENAPI_INTEGRATION_GATE_PIN, readPinnedIntegrationGateDocument } from "./integration-gate-pin.js";
 import { OPENAPI_CONTRACT_PIN } from "./openapi-contract-pin.js";
 import { enforceRemotePayloadGuards } from "./payload-guards.js";
@@ -131,10 +131,38 @@ function recoverableSource(subject: Recovery["subject"]) {
   }
 }
 
+function listingTransferred(phase: unknown): boolean {
+  return phase === "TRANSFERRED" || phase === "CLOSED";
+}
+
+function validListingFacts(listing: Record<string, unknown>): boolean {
+  return listing.ownership_transferred === listingTransferred(listing.phase) &&
+    ((listing.settlement_id === null) === (listing.settlement_gate === "UNBOUND"));
+}
+
+function cutCoversSubject(watermark: ResaleReadWatermark, view: Record<string, unknown>): boolean {
+  // The subject's journal count is a lower bound. The gate checks the receipt's absolute position.
+  const count = view.accepted_entries;
+  return typeof count === "number" && count > 0 && count <= watermark.journal_entries;
+}
+
+function validRecoveredTransfer(receipt: Record<string, unknown>, listing: Record<string, unknown>, transferId: string): boolean {
+  const { evidence } = receipt;
+  if (listing.phase !== "TRANSFERRED" || !isRecord(evidence) || evidence.currency !== listing.currency ||
+      ![evidence.seller_due, evidence.organizer_due, evidence.platform_due].every(value => Number.isSafeInteger(value))) return false;
+  try {
+    verifyFirstFsmReceipt(receipt, "resale_accept_resale", { transfer_id: transferId });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The gate correlates actor and attempt identity. Check the receipt's published subject and first-acceptance shape. */
-function validRecovery(input: Recovery, watermark: ResaleReadWatermark, body: Record<string, unknown>, attempts?: ResaleRecoveryAttempts) {
+function validRecovery(pin: GateDocument, input: Recovery, watermark: ResaleReadWatermark,
+  body: Record<string, unknown>, attempts?: ResaleRecoveryAttempts): boolean {
   const route = recoverableSource(input.subject);
-  if (!route || watermark.source !== route.source) return false;
+  if (!route || watermark.source !== route.source || watermark.journal_entries === 0) return false;
   if (body.status === "CUT_AVAILABLE") return input.request_cut === true;
   const receipt = body.receipt;
   if (!input.through || canonicalStringify(watermark) !== canonicalStringify(input.through) || !isRecord(receipt)) return false;
@@ -142,19 +170,36 @@ function validRecovery(input: Recovery, watermark: ResaleReadWatermark, body: Re
   const action = input.subject.action;
   const base = FSM_BASE_KEYS[source];
   const known = Object.hasOwn(FSM_COMMANDS, action) ? FSM_COMMANDS[action as keyof typeof FSM_COMMANDS] : undefined;
-  const keys = [...base, ...(known?.[1] ?? [])];
-  if ((known && Object.keys(receipt).length !== keys.length) || !keys.every(key => Object.hasOwn(receipt, key)) ||
+  // The pinned resale release_hold and close routes return listing and right views too.
+  const keys = [...base, ...(known?.[1] ?? (source === "resale" ? ["listing", "right"] : []))];
+  if (Object.keys(receipt).length !== keys.length || !keys.every(key => Object.hasOwn(receipt, key)) ||
       receipt.duplicate !== false || receipt.applied !== op ||
       receipt.provenance !== (source === "resale" ? "MOCK_GATE_ONLY" : "MOCK_SETTLEMENT_ONLY") ||
       receipt.funds_executed !== false || receipt.external_payment !== "UNSUPPORTED" ||
       (attempts && !attempts.matches(input, receipt))) return false;
   const { field, id } = input.subject;
-  const section = source === "settlement" ? receipt.settlement :
-    field === "transfer_id" ? receipt.evidence : field === "right_id" ? receipt.ticket : receipt.listing;
-  return field === "subject_id"
-    ? id === "clock" && typeof receipt.logical_time_ms === "number" && receipt.logical_time_ms <= (watermark.logical_time_ms ?? -1)
-    // A released hold ID is absent from the post-write listing. The gate correlates it in the request digest.
-    : isRecord(section) && (section[field] === id || (op === "release_hold" && section[field] === null));
+  const schemas = pin.components.schemas;
+  if (source === "settlement") {
+    const response = pin.paths[RESALE_READ_PATHS.get_settlement]?.post?.responses["200"];
+    const schema = response && schemaOf(response).properties?.body;
+    const { settlement } = receipt;
+    return !!schema && isRecord(settlement) && matchesReadSchema(settlement, schema, schemas) &&
+      settlement.settlement_id === id && cutCoversSubject(watermark, settlement);
+  }
+  const time = receipt.logical_time_ms;
+  if (typeof time !== "number" || !Number.isSafeInteger(time) || time < 0 || time > (watermark.logical_time_ms ?? -1)) return false;
+  if (field === "subject_id") return id === "clock";
+  const { right, ticket, listing } = receipt;
+  if (!isRecord(right) || !matchesReadSchema(right, schemas.FixtureRight, schemas)) return false;
+  if (field === "right_id") {
+    return isRecord(ticket) && matchesReadSchema(ticket, schemas.FixtureTicket, schemas) &&
+      ticket.right_id === id && right.right_id === id;
+  }
+  if (!isRecord(listing) || !matchesReadSchema(listing, schemas.FixtureListing, schemas) ||
+      listing.right_id !== right.right_id || !validListingFacts(listing) || !cutCoversSubject(watermark, listing)) return false;
+  if (field === "transfer_id") return validRecoveredTransfer(receipt, listing, id);
+  // A released hold ID is absent from the post-write listing. The gate correlates it in the request digest.
+  return listing[field] === id || (op === "release_hold" && listing[field] === null);
 }
 
 function matchesPoint(request: Exclude<ResaleReadRequest<FixtureResaleRead>, { query: "get_operation_recovery" }>,
@@ -167,9 +212,8 @@ function matchesPoint(request: Exclude<ResaleReadRequest<FixtureResaleRead>, { q
 
   switch (request.query) {
     case "get_listing":
-      return body.listing_id === request.input.listing_id &&
-        (body.seller_role === request.input.actor || (body.ownership_transferred === true && body.holder_role === request.input.actor)) &&
-        ((body.settlement_id === null) === (body.settlement_gate === "UNBOUND"));
+      return body.listing_id === request.input.listing_id && validListingFacts(body) &&
+        (body.seller_role === request.input.actor || (listingTransferred(body.phase) && body.holder_role === request.input.actor));
     case "get_right":
       return isRecord(body.right) && body.right.right_id === request.input.right_id && body.right.holder_role === request.input.actor &&
         isRecord(body.ticket) && body.ticket.right_id === body.right.right_id && body.ticket.version === body.right.version &&
@@ -263,7 +307,7 @@ export async function dispatchResaleRead<Q extends FixtureResaleRead>(
     const digest = sha256Hex(canonicalStringify({ query, input }));
     const dispatched = { query, input } as ResaleReadRequest<FixtureResaleRead>;
     if (body.query_digest !== digest || !(dispatched.query === "get_operation_recovery"
-      ? validRecovery(dispatched.input, watermark, content, attempts)
+      ? validRecovery(pin, dispatched.input, watermark, content, attempts)
       : matchesPoint(dispatched, watermark, content))) invalidResponse(trace);
   }
   return { kind: "FIXTURE_ONLY", query, source: "integration-gate", observation: body } as ResaleReadResult<Q>;

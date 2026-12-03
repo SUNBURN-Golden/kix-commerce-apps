@@ -1,8 +1,10 @@
 import type { ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { canonicalStringify } from "#kix-sdk-0/jsonschema";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { FIXTURE_ACTOR } from "../src/commerce-journey-command.js";
-import { HttpProtocolAdapter } from "../src/http-adapter.js";
+import { echoIntegrationGateHeaders, HttpProtocolAdapter } from "../src/http-adapter.js";
 import type { FixtureResaleRead, ResaleReadBodies, ResaleReadResult, ResaleReadWatermark } from "../src/resale-market-reads.js";
 import { ResaleJourney } from "../src/resale-journey.js";
 import { RESALE_READ_PATHS } from "../src/resale-read-paths.js";
@@ -72,6 +74,20 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     await expect(adapter.readResale({ ...listing, input: { ...listing.input, actor: "buyer-2" } })).resolves.toMatchObject({
       observation: { body: { phase: "TRANSFERRED", ownership_transferred: true, settlement_id: null, settlement_gate: "UNBOUND" } },
     });
+    for (const { actor, contradiction } of [
+      { actor: "buyer-2", contradiction: { phase: "LISTED" } },
+      { actor: "buyer-1", contradiction: { ownership_transferred: false } },
+    ]) {
+      send.mockImplementationOnce(async (url, init) => {
+        const response = await fetch(url, init);
+        const envelope = await response.json();
+        return Response.json({ ...envelope, body: { ...envelope.body, ...contradiction } }, { headers: echoIntegrationGateHeaders(init) });
+      });
+      const callCount = send.mock.calls.length;
+      await expect(adapter.readResale({ ...listing, input: { ...listing.input, actor } }))
+        .rejects.toMatchObject({ code: "GATE_STATUS" });
+      expect(send.mock.calls).toHaveLength(callCount + 1);
+    }
     const point = { actor: "buyer-2", right_id: "issue-1" };
     await expect(adapter.readResale({ query: "get_right", input: point })).resolves.toMatchObject({
       observation: { body: { right: { holder_role: "buyer-2", version: 2, listing_id: null }, ticket: { active_listing_id: null } } },
@@ -102,7 +118,23 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
       const { next, decline } = booking.state();
       if (decline) expect(await booking.run(decline)).toMatchObject({ kind: "REJECTED" });
       if (!next) throw new Error("Missing qualified settlement setup");
-      expect(await booking.run(next), next).toMatchObject({ kind: "CONFIRMED" });
+      const outcome = await booking.run(next);
+      if (outcome?.kind !== "CONFIRMED") throw new Error(`Missing qualified receipt for ${next}`);
+      if (next === "settle-resale-initiate") {
+        const query = "get_operation_recovery";
+        const input = {
+          actor: FIXTURE_ACTOR, operation_id: outcome.operationId,
+          subject: { action: "settlement_initiate", field: "settlement_id", id: "settle-resale" },
+        };
+        const cut = observed<typeof query>(await adapter.readResale({ query, input: { ...input, request_cut: true } }));
+        expect(cut.body).toEqual({ status: "CUT_AVAILABLE", retry_granted: false });
+        expect(cut.accepted_through).toMatchObject({ source: "settlement", journal_entries: 1 });
+        await expect(adapter.readResale({ query, input: { ...input, through: cut.accepted_through } })).resolves.toMatchObject({
+          observation: { body: { status: "ACCEPTED", retry_granted: false, receipt: {
+            applied: "initiate", duplicate: false, effect: null, settlement: { settlement_id: "settle-resale", phase: "INITIATED" },
+          } } },
+        });
+      }
       if (next === "bind-resale") await expect(adapter.readResale(settlement)).resolves.toMatchObject({
         observation: { body: { phase: "CAPTURED", trade_id: "trade-resale-A", settlement_id: "settle-resale" } },
       });
@@ -115,7 +147,7 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
 
   it("recovers a lost reply by both original selectors and leaves the journey fenced", async () => {
     const base = await open();
-    let firstReceipt: unknown;
+    let firstReceipt: Record<string, unknown> | undefined;
     let trace_id: string | null = null;
     const send = vi.fn<typeof fetch>(async (url, init) => {
       const response = await fetch(url, init);
@@ -128,17 +160,20 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
     });
     const adapter = new HttpProtocolAdapter(base, send);
     const journey = fixtureJourney(adapter);
+    const empty = observed<"list_open_listings">(await adapter.readResale(list)).accepted_through;
+    expect(empty.journal_entries).toBe(0);
     await through(journey, "market-pay");
     const stale = observed<"list_open_listings">(await adapter.readResale(list)).accepted_through;
     const outcome = await journey.run("market-accept");
     expect(outcome).toMatchObject({ kind: "UNKNOWN", requestId: trace_id });
-    if (!outcome || !trace_id) throw new Error("Missing acceptance trace");
+    if (!outcome || !trace_id || !firstReceipt) throw new Error("Missing acceptance trace or receipt");
     const frozen = journey.state();
     const query = "get_operation_recovery";
     const identity = { actor: FIXTURE_ACTOR, subject, operation_id: outcome.operationId };
     const cut = observed<typeof query>(await adapter.readResale({ query, input: { ...identity, request_cut: true } }));
     expect(cut.body).toEqual({ status: "CUT_AVAILABLE", retry_granted: false });
     for (const input of [
+      { ...identity, through: empty },
       { ...identity, through: stale },
       { ...identity, through: cut.accepted_through, actor: "wrong-actor" },
       { ...identity, through: cut.accepted_through, subject: { ...subject, id: "wrong-transfer" } },
@@ -150,6 +185,33 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
       }));
       expect(accepted.accepted_through).toEqual(cut.accepted_through);
       expect(accepted.body).toEqual({ status: "ACCEPTED", retry_granted: false, receipt: firstReceipt });
+    }
+
+    const accepted = (receipt: Record<string, unknown>) => ({ status: "ACCEPTED", retry_granted: false, receipt });
+    const coveringCut = cut.accepted_through;
+    const short = { ...coveringCut, journal_entries: 1 };
+    const cases = [
+      { label: "accepted through an empty journal", through: empty, body: accepted(firstReceipt) },
+      { label: "cut available through an empty journal", through: empty, body: cut.body },
+      { label: "cut below the subject journal count", through: short, body: accepted(firstReceipt) },
+      { label: "null listing and right", through: coveringCut,
+        body: accepted({ ...firstReceipt, listing: null, right: null, evidence: { transfer_id: subject.id } }) },
+      { label: "transfer ID with no other evidence", through: coveringCut,
+        body: accepted({ ...firstReceipt, evidence: { transfer_id: subject.id } }) },
+      { label: "receipt newer than the cut", through: coveringCut,
+        body: accepted({ ...firstReceipt, logical_time_ms: (coveringCut.logical_time_ms ?? 0) + 1 }) },
+    ];
+    for (const { label, through: advertised, body } of cases) {
+      const selector = body.status === "CUT_AVAILABLE" ? { request_cut: true } as const : { through: advertised };
+      const input = { ...identity, ...selector };
+      send.mockImplementationOnce((_url, init) => Promise.resolve(Response.json({
+        read_schema_version: "0.1", fixture_mode: "REFERENCE_IN_MEMORY",
+        query_digest: createHash("sha256").update(canonicalStringify({ query, input })).digest("hex"),
+        accepted_through: advertised, body,
+      }, { headers: echoIntegrationGateHeaders(init) })));
+      const callCount = send.mock.calls.length;
+      await expect(adapter.readResale({ query, input }), label).rejects.toMatchObject({ code: "GATE_STATUS" });
+      expect(send.mock.calls).toHaveLength(callCount + 1);
     }
     expect(await journey.run("market-accept")).toBeUndefined();
     expect(journey.state()).toEqual(frozen);

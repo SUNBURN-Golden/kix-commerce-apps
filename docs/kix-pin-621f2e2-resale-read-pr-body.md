@@ -13,6 +13,8 @@ Review round 2 makes the default Node resale reads connect directly to loopback 
 
 Review round 3 applies the pinned request schemas to the stub, applies the gate's shared 2,048-slot recovery identity limit, and rejects contradictory presentation match responses in the Node adapter.
 
+Review round 4 rejects recovery cuts below the receipt's journal or clock bounds, requires the complete first transfer receipt for both selectors, and validates listing ownership against the phase before applying holder scope. Recovery still grants zero retry authority.
+
 ## Bound reads (FIXTURE_ONLY)
 
 Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fixture `actor`. The gate is in memory.
