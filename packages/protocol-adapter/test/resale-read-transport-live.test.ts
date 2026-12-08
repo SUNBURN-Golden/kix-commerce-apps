@@ -255,6 +255,10 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
       { reader: adapter, selector: { trace_id } },
     ];
     // A cut at five excludes this receipt even for readers with no recorded dispatch.
+    // KIX owner decision 2026-12-04 (option 2): the six-entry case is characterized
+    // below as the documented KNOWN RESIDUAL in
+    // docs/kix-pin-621f2e2-resale-read-apps-bind.md, deferred to a later protocol
+    // revision; there is no independent-substitution detector in this delivery.
     if (!extraClock) substitutions.push(
       { reader: new HttpProtocolAdapter(base, send), selector: { trace_id } },
       { reader: new HttpProtocolAdapter(base, send), selector: { operation_id: outcome.operationId } },
@@ -282,6 +286,28 @@ describe.skipIf(!REVIEWED_GATE_RUNS)("resale reads from the exact reviewed loopb
       }));
       expect(accepted.accepted_through).toEqual(cut.accepted_through);
       expect(accepted.body).toEqual({ status: "ACCEPTED", retry_granted: false, receipt: firstReceipt });
+    }
+
+    // KIX owner decision 2026-12-04 (option 2): this is the documented KNOWN
+    // RESIDUAL, not an additional acceptance path. With the sixth entry being the
+    // extra clock write, a fresh reader cannot distinguish the six-entry
+    // pre-transfer cut from a covering cut for the seventh-entry transfer. The
+    // gate still returns UNKNOWN for the genuine receipt through that cut; only a
+    // substituted, otherwise-consistent reply reaches this adapter path.
+    if (extraClock) {
+      for (const selector of [{ operation_id: outcome.operationId }, { trace_id }]) {
+        const input = { actor: FIXTURE_ACTOR, subject, ...selector, through: stale };
+        send.mockImplementationOnce((_url, init) => Promise.resolve(Response.json({
+          read_schema_version: "0.1", fixture_mode: "REFERENCE_IN_MEMORY",
+          query_digest: createHash("sha256").update(canonicalStringify({ query, input })).digest("hex"),
+          accepted_through: stale, body: { status: "ACCEPTED", retry_granted: false, receipt: firstReceipt },
+        }, { headers: echoIntegrationGateHeaders(init) })));
+        const callCount = send.mock.calls.length;
+        await expect(new HttpProtocolAdapter(base, send).readResale({ query, input })).resolves.toMatchObject({
+          observation: { body: { status: "ACCEPTED", receipt: firstReceipt } },
+        });
+        expect(send.mock.calls).toHaveLength(callCount + 1);
+      }
     }
 
     const accepted = (receipt: Record<string, unknown>) => ({ status: "ACCEPTED", retry_granted: false, receipt });

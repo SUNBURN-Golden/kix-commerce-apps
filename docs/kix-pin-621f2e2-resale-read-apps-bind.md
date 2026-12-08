@@ -264,6 +264,33 @@ Fresh readers reject the genuine historical transfer receipt paired with the sig
 
 All 12 hosted jobs succeeded at published head `7813251a55cca126b849d5a37d2bc6a1221cca6d`, including the stub, reviewed gate, browser journeys, accessibility and bundle budget jobs. Hosted verification of the working-tree fixes is pending publication. [Commerce apps CI run 47054181261](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47054181261)
 
+### Owner decision 2026-12-04 — option 2 (`KNOWN RESIDUAL`)
+
+KIX (protocol owner) decided option 2 on 2026-12-04 09:52 KST. The correlated reply from the reviewed direct loopback gate (default bind `127.0.0.1`, the same pinned gate `621f2e2`) is the coverage authority under the current wire contract. Genuine covering cuts are accepted on that basis. The single-request rule and zero retry authority stay in force. No workaround bypasses admission, and the delivery does not add an independent-substitution detector.
+
+**KNOWN RESIDUAL:** a fresh reader does not independently detect a substituted, otherwise-consistent reply. This is local loopback only; PG, keys and mainnet remain mock. Without a receipt binding to the absolute journal position, the adapter cannot distinguish a six-entry pre-transfer cut from a covering cut for a seventh-entry transfer.
+
+Local reproduction against the reviewed loopback gate at `621f2e262ebb309e9c5534711a207007e3274aee`, logical time `1000000`. A fresh adapter receives a substituted `ACCEPTED` reply carrying the genuine first receipt and the pre-transfer cut:
+
+| Entry pair (cut / receipt) | Fresh reader | Reviewed gate, same selector |
+| --- | --- | --- |
+| 5 / 6 | `GATE_STATUS` (rejected) | `UNKNOWN` through five |
+| 6 / 7 | `ACCEPTED` (known residual) | `UNKNOWN` through six |
+
+First-receipt SHA-256 (canonical JSON): `cbdbff0662677b5175d7515b4a2f425effe4e638b032d595da7547c013280ae8`.
+
+Option 1 (binding the receipt to the absolute journal position) is deferred to a later KIX protocol revision with a new pin. It is out of scope for this PR and is not a blocker. The reviewed gate still returns `UNKNOWN` for the genuine receipt through the pre-transfer cut for both the operation ID and trace ID selectors. `runtime_enabled` stays false, the web gzip cap stays `802884`, vendored sources stay byte-identical, and pin verification stays fail-closed.
+
+The CI run at `4527bd5` did not complete: the import-cycle job was cancelled during `npm ci`, so `cycle-check` was skipped. That job has no code change beyond the Protocol SHA in `ci.yml`; `npm ci` and `npm run cycle-check` pass locally, and the delivery head re-runs all required jobs.
+
+| Check | Local result |
+| --- | --- |
+| Review reproduction | Both entry pairs reproduced against the pinned gate. The live regression rejects 5 / 6 with `GATE_STATUS` for fresh readers and characterizes 6 / 7 as the known residual: `ACCEPTED` only for a substituted, otherwise-consistent reply, while the gate returns `UNKNOWN` for the genuine receipt. The first receipt hashed to `cbdbff0662677b5175d7515b4a2f425effe4e638b032d595da7547c013280ae8` at logical time `1000000`. |
+| Reviewed loopback gate | All 3,375 adapter tests passed with `KIX_REQUIRE_GATE=1`, Node 24.22.1, Python 3.12.15 and Protocol `621f2e262ebb309e9c5534711a207007e3274aee`. |
+| Stub | 3,269 adapter tests, 1,784 web tests and six cold-shell tests passed with `KIX_REQUIRE_GATE=0`. |
+| Typecheck and build | Both workspaces typechecked. The build passed and web total gzip was 757,228 bytes against the 802,884-byte cap. |
+| Static checks | `npm ci`, `npm run lint`, `npm run cycle-check` and `npm run deps:check` passed. |
+
 ## Vendored file checksums
 
 Paths are relative to `packages/protocol-adapter/vendor/`. The 42 `PIN_FACTS` entries match the pinned checkout and the vendored copies. The remaining producer bytes match the same checkout. The declaration projections and consumer provenance ledgers are marked Commerce-derived.

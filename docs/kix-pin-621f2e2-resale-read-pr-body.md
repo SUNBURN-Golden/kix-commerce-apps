@@ -21,6 +21,25 @@ Review round 6 preserves the original operation-ID receipt after an identical di
 
 Transfer recovery accepts covering watermarks from any same-source read. The extra-clock regression returns `UNKNOWN` at entry six and recovers the receipt at entry seven through both selectors. Each read sends one request and grants zero retry authority. Listing reads enforce the pinned listing phases and reject mock settlement commits before transfer. Presentation reads accept comparison versions above the JavaScript safe-integer limit when the number is representable.
 
+## Known residual (KIX owner decision, 2026-12-04 09:52 KST, option 2)
+
+KIX (protocol owner) confirms that the correlated reply from the reviewed direct loopback gate (default bind `127.0.0.1`, the same pinned gate `621f2e2`) is the coverage authority under the current wire contract. Genuine covering cuts are accepted on that basis. The single-request rule and zero retry authority are unchanged, and no workaround bypasses admission.
+
+**KNOWN RESIDUAL:** a fresh reader does not independently detect a substituted, otherwise-consistent reply. This is local loopback only; PG, keys and mainnet remain mock. Without a receipt binding to the absolute journal position, the adapter cannot distinguish a six-entry pre-transfer cut from a covering cut for a seventh-entry transfer.
+
+Local reproduction against the reviewed loopback gate at `621f2e262ebb309e9c5534711a207007e3274aee`, logical time `1000000`. A fresh adapter receives a substituted `ACCEPTED` reply carrying the genuine first receipt and the pre-transfer cut:
+
+| Entry pair (cut / receipt) | Fresh reader | Reviewed gate, same selector |
+| --- | --- | --- |
+| 5 / 6 | `GATE_STATUS` (rejected) | `UNKNOWN` through five |
+| 6 / 7 | `ACCEPTED` (known residual) | `UNKNOWN` through six |
+
+First-receipt SHA-256 (canonical JSON): `cbdbff0662677b5175d7515b4a2f425effe4e638b032d595da7547c013280ae8`.
+
+The live regression characterizes the 6 / 7 case for both selectors with one exchange and zero retry authority. It does not add an acceptance path; the reviewed gate remains the coverage authority.
+
+Option 1 (binding the receipt to the absolute journal position) is deferred to a later KIX protocol revision with a new pin. It is out of scope for this PR and is not a blocker. `runtime_enabled` stays false, the web gzip cap stays `802884`, vendored sources stay byte-identical, and pin verification stays fail-closed.
+
 ## Bound reads (FIXTURE_ONLY)
 
 Each route is a single `POST` to `http://127.0.0.1` with an explicit port and fixture `actor`. The gate is in memory.
@@ -52,7 +71,9 @@ Both modes return the typed refusal with the reason “Product and Protocol deci
 
 ## Verification
 
-The published head `8b2eb8383e1dbceab1b62ad54c5bdfa5f061dbbd` passed all 12 jobs, including the required stub and reviewed-gate jobs. The reviewed-gate job checked out the pinned Protocol SHA above and ran with `KIX_REQUIRE_GATE=1`. The working-tree fixes await hosted CI on their published revision. [Commerce apps CI run 47050062475](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47050062475)
+The published head `7813251a55cca126b849d5a37d2bc6a1221cca6d` passed all 12 jobs, including the required stub and reviewed-gate jobs. The reviewed-gate job checked out the pinned Protocol SHA above and ran with `KIX_REQUIRE_GATE=1`. [Commerce apps CI run 47054181261](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47054181261)
+
+Run [47063572409](https://github.com/SUNBURN-Golden/kix-commerce-apps/actions/runs/47063572409) at `4527bd5` did not complete: the import-cycle job was cancelled during `npm ci`, so `cycle-check` was skipped. The local equivalents, `npm ci` and `npm run cycle-check`, pass. Publication of the delivery head re-runs all required jobs, including the import-cycle check.
 
 ## Gate records
 
