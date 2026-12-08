@@ -18,11 +18,13 @@ Builder source HEAD: `288c8ef8b58dec52093cfbc0a9cbca6b65deeab3` on `agent/kixc-c
 
 ## Verified SDK tuple
 
-The current pin consumes the `SUNBURN-Golden/kix-protocol` bootstrap-2
-profile from main `4472b0f`. The table records the active values. The
-original bootstrap-1 run records are historical. [Current pin evidence](kix-pin-4472b0f-fixture-conformance-apps-bind.md)
+The active fixture catalogue v3 uses the `read-model-reference-1` SDK profile with grant `none`. The merge is `621f2e262ebb309e9c5534711a207007e3274aee`, the manifest source is `672b3a9052e4171096295dea84707d7325a542fa`, the manifest digest is `3b4b8dafb0c9339f4a4e82866b1fb79d55fa61d4e73b0f9923a0e13aef6b2da8`, the catalogue digest is `65cef827fa82b137e46b66f4302f2673f512ec26484910cf5de9d9f65f387b9a` and the profile digest is `a80f14f0a1ad12ca4c282f2ecf3f81822c567dd936ec20734e0733b3d5e82f00`. The cases below use this active tuple.
 
-`SDK0_MOCK_PROVENANCE` records a separate binding from verified `KIX_SDK_0_PIN`:
+The historical pin consumed the `SUNBURN-Golden/kix-protocol` bootstrap-2
+profile from main `4472b0f`. The table records the earlier values. The
+original bootstrap-1 run records are historical. [Earlier pin evidence](kix-pin-4472b0f-fixture-conformance-apps-bind.md)
+
+Earlier bootstrap-2 provenance:
 
 | Field | Value |
 | --- | --- |

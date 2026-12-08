@@ -4,7 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./src/index.ts",
+      "browser": "./src/browser-entry.ts",
+      "default": "./src/index.ts"
+    }
   },
   "imports": {
     "#kix-fixture-node": {
@@ -22,6 +26,22 @@
     "#kix-sdk-0/jsonschema": {
       "types": "./vendor/kix-sdk-0/types/jsonschema.d.ts",
       "default": "./vendor/kix-sdk-0/src/jsonschema.ts"
+    },
+    "#kix-http-entry": {
+      "browser": "./src/http-entry.browser.ts",
+      "default": "./src/http-entry.ts"
+    },
+    "#kix-adapter-transport": {
+      "browser": "./src/adapter-transport.browser.ts",
+      "default": "./src/adapter-transport.node.ts"
+    },
+    "#kix-composer-preflight": {
+      "browser": "./src/local-call-envelope.ts",
+      "default": "./src/local-call.ts"
+    },
+    "#kix-contract-pin": {
+      "browser": "./src/pin-display.ts",
+      "default": "./src/openapi-contract-pin.node.ts"
     }
   },
   "scripts": {

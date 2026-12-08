@@ -15,11 +15,11 @@ import { AsyncState } from "../components/AsyncState";
 import type { ResaleMarketRead, ResaleMarketIntent } from "../../../../packages/protocol-adapter/src/resale-market";
 import type { ResaleMarketController } from "../../../../packages/protocol-adapter/src/resale-market-controller";
 import type { useResaleMarket } from "../resale-market";
-import { resaleRead, type MarketQuery } from "../../../../packages/protocol-adapter/src/resale-market-reads";
-export function MarketReadBoundary({ queries }: { queries: readonly MarketQuery[] }) {
+import { productResaleRead, type ProductResaleRead } from "../../../../packages/protocol-adapter/src/resale-market-reads";
+export function MarketReadBoundary({ queries }: { queries: readonly ProductResaleRead[] }) {
   const t = useT(messages);
   return <details><summary>{t("market.liveRead")}</summary>{queries.map(query => {
-    const refusal = resaleRead(query);
+    const refusal = productResaleRead(query);
     return <p key={query}>{refusal.kind} · {refusal.query} · {deskText(t, refusal.reason)}</p>;
   })}</details>;
 }
@@ -116,7 +116,7 @@ export function ProductPanels({ detail: d, market }: { detail: MarketDetail; mar
       {market.state.fenced ? <AsyncState label={t("market.title")} announcement="parent" kind="unknown" /> : null}
       <button type="button" disabled={market.state.outcome === "IN_FLIGHT"} onClick={() => { setReview(null); setAnnounceSnapshots(true); void market.controller.read({ kind: "detail", productId: d.product.productId }); }}>{t("market.read")}</button>
     </div></div>
-    <MarketReadBoundary queries={["get_listing", "product detail", "variants", "quotes"]} />
+    <MarketReadBoundary queries={["product detail", "variants", "quotes"]} />
     <PriceChart series={d.series} /><MarketReadBoundary queries={["price series"]} />
     <section className="panel"><h3>{t("market.history")}</h3><MarketReadBoundary queries={["trade history"]} /><MarketNotice /><div className="table-scroll"><table><caption>{t("market.history")}</caption><thead><tr><th scope="col">{t("market.date")}</th><th scope="col">{t("market.units")}</th><th scope="col">{t("market.state")}</th></tr></thead><tbody id="market-trades-rows">{trades.rows.map(x => <tr key={x.tradeId} data-trade-id={x.tradeId}><td>{formatWhen(x.occurredAt,clock)}</td><td>{formatUnits(x.mockUnits,t("amount.mockUnits"),clock)}</td><td>{t("market.simulated")}</td></tr>)}</tbody></table></div>{!trades.totalCount ? <p>{t("market.noRows")}</p> : null}<ResaleMarketPagination section="trades" variant={variant} projection={trades} snapshot={d.trades} announceSnapshots={announceSnapshots} onPage={setTradesPage} /></section>
     <section className="panel"><h3>{t("market.offers")}</h3><MarketReadBoundary queries={["offers"]} /><MarketNotice /><ul id="market-offers-rows">{offers.rows.map(x => <li key={x.offerId} data-offer-id={x.offerId}>{t(`market.${x.side}`)} · {formatUnits(x.mockUnits,t("amount.mockUnits"),clock)} · {t("market.open")}</li>)}</ul>{!offers.totalCount ? <p>{t("market.noRows")}</p> : null}<ResaleMarketPagination section="offers" variant={variant} projection={offers} snapshot={d.offers} announceSnapshots={announceSnapshots} onPage={setOffersPage} /></section>

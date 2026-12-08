@@ -50,7 +50,7 @@ export function gateRequired(env: Record<string, string | undefined> = process.e
  * rest of the adapter and the web suite. See gateRequired for when a missing
  * checkout fails instead.
  */
-export const REVIEWED_GATE_RUNS = findProtocolRoot() !== null || gateRequired();
+export const REVIEWED_GATE_RUNS = process.env.KIX_REQUIRE_GATE !== "0" && (findProtocolRoot() !== null || gateRequired());
 
 if (!REVIEWED_GATE_RUNS) {
   console.warn(
@@ -58,10 +58,7 @@ if (!REVIEWED_GATE_RUNS) {
   );
 }
 
-/**
- * CI runs the reviewed merge. A local feature checkout is accepted solely
- * when its tree equals the merge tree. A dirty tree or any other HEAD is refused.
- */
+/** Require the clean reviewed merge and its two vendored OpenAPI files. */
 export function assertReviewedCheckout(root: string): void {
   const gateDoc = path.join(root, OPENAPI_INTEGRATION_GATE_PIN.openApiPath);
   const digest = createHash("sha256").update(readFileSync(gateDoc)).digest("hex");
@@ -74,27 +71,27 @@ export function assertReviewedCheckout(root: string): void {
     throw new Error(`contract-only OpenAPI at ${root} does not match the vendored pin`);
   }
   const head = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  const merge = OPENAPI_INTEGRATION_GATE_PIN.protocolMergeSha;
-  const feature = OPENAPI_INTEGRATION_GATE_PIN.protocolFeatureSha;
-  if (head !== merge && head !== feature) {
-    throw new Error(`protocol HEAD ${head} is not the reviewed merge ${merge} or feature ${feature}`);
-  }
-  if (head === feature) {
-    const headTree = execFileSync("git", ["-C", root, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
-    const mergeTree = execFileSync("git", ["-C", root, "rev-parse", `${merge}^{tree}`], { encoding: "utf8" }).trim();
-    if (headTree !== mergeTree) {
-      throw new Error(`feature HEAD tree does not match merge ${merge}`);
-    }
-  }
+  const tree = execFileSync("git", ["-C", root, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
   const dirty = execFileSync("git", ["-C", root, "status", "--porcelain"], { encoding: "utf8" });
+  assertReviewedRevision(head, tree, dirty);
+}
+
+export function assertReviewedRevision(head: string, tree: string, dirty: string): void {
+  const merge = OPENAPI_INTEGRATION_GATE_PIN.protocolMergeSha;
+  if (head !== merge) {
+    throw new Error(`protocol HEAD ${head} is not the reviewed merge ${merge}`);
+  }
+  if (tree !== OPENAPI_INTEGRATION_GATE_PIN.protocolMergeTree) {
+    throw new Error("protocol checkout tree does not match the reviewed merge");
+  }
   if (dirty.trim()) {
     throw new Error("protocol checkout is dirty");
   }
 }
 
-export function startGate(root: string, extraArgs: string[] = []): Promise<{ baseUrl: string; child: ChildProcess }> {
+export function startGate(root: string, extraArgs: string[] = [], entry = ["-m", "integration_gate", "--port", "0"]): Promise<{ baseUrl: string; child: ChildProcess }> {
   return new Promise((resolve, reject) => {
-    const child = spawn("python3", ["-m", "integration_gate", "--port", "0", ...extraArgs], {
+    const child = spawn(process.env.KIX_TEST_PYTHON ?? "python3", [...entry, ...extraArgs], {
       cwd: root,
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },

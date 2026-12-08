@@ -74,8 +74,9 @@ describe("local handoff packet", () => {
   it.each(["en", "ko"] as const)("publishes both journeys and the separate evidence in %s", locale => {
     const html = renderScreen("settled", "", "", "operator", locale);
     for (const marker of ["CommerceJourney", "/booking/:eventId", "ResaleJourney", "/resale/market/demo-001",
-      "SEMANTIC_CONFORMANCE", "FIXTURE_ONLY", "8ba7f6c", "4472b0f", "a74e7c4", "e13bb735",
-      "bootstrap-1", "bootstrap-2", "4c92cf6d905f", "NOT_BOUND"]) expect(html).toContain(marker);
+      "SEMANTIC_CONFORMANCE", "FIXTURE_ONLY", "8ba7f6c", "621f2e2", "a74e7c4", "e13bb735",
+      "bootstrap-1", "read-model-reference-1", "commerce-resale-read-transport-1",
+      "4c92cf6d905f", "NOT_BOUND"]) expect(html).toContain(marker);
     expect(html).toContain(locale === "en" ? "Stub browser writes" : "브라우저 스텁 쓰기");
     expect(html).toContain(locale === "en" ? "browser HTTP writes unavailable" : "브라우저 HTTP 쓰기 불가");
   });
@@ -253,13 +254,17 @@ describe("local handoff packet", () => {
       profileSha256: "4c92cf6d905f83fb3f5cd52e166dbadf057451ae46441fce1f91baaaa4367d34",
       profileKind: "BOOTSTRAP", profileRevision: "bootstrap-1",
     });
-    expect(HANDOFF_PINS).toMatchObject({ profileRevision: "bootstrap-2",
-      protocolMergeSha: "4472b0fb64d377d97fd2993673a4485459986606" });
+    expect(HANDOFF_PINS).toMatchObject({
+      profileKind: "SEMANTIC_CONFORMANCE", profileRevision: "read-model-reference-1", grants: "none",
+      protocolMergeSha: "621f2e262ebb309e9c5534711a207007e3274aee",
+    });
     expect(FIXTURE_HANDOFF).toMatchObject({
       profileKind: "SEMANTIC_CONFORMANCE", profileRevision: "commerce-fixture-8ba7f6c-1",
       sourceAuthentication: "FIXTURE_ONLY", sourceCommit: "8ba7f6c36373ac0ec49246f51f7471c164ac3a28",
-      gateMergeSha: "4472b0fb64d377d97fd2993673a4485459986606",
-      browserStub: true, nodeLoopback: true, browserHttp: false, reads: "NOT_BOUND",
+      gateMergeSha: "621f2e262ebb309e9c5534711a207007e3274aee",
+      browserStub: true, nodeLoopback: true, browserHttp: false, bookingReads: "NOT_BOUND",
+      resaleReadProfile: "commerce-resale-read-transport-1",
+      resaleReads: "FIXTURE_ONLY", resaleProductReads: "NOT_BOUND",
       productionEndpoint: false, protocolTruth: false, productionConformance: false,
     });
     expect(consumed.grants).toBe("catalogue-schema-binding only");
@@ -382,6 +387,8 @@ describe("local handoff packet", () => {
     expect(ready).toContain(KIX_SDK_0_PIN.catalogueSha256.slice(0, 12));
     expect(ready).toContain("catalogue-schema-binding only");
     expect(ready).toContain("SEMANTIC_CONFORMANCE commerce-fixture-8ba7f6c-1");
+    expect(ready).toContain("read-model-reference-1");
+    expect(ready).toContain("grant none");
     expect(ready).not.toContain("settle_capture");
     expect(ready).not.toContain("invokeLocalCall");
     expect(ready).not.toMatch(/[$₩]|KRW|USD/);

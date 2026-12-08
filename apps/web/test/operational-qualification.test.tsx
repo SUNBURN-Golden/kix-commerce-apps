@@ -127,7 +127,7 @@ describe("operational qualification screen", () => {
     expect(markup).toContain(`Qualification state ${QUALIFICATION_STATE}`);
     expect(markup).toContain("STUB_RUN_RECORDED");
     expect(markup).toContain("data-packet=");
-    expect(markup).toContain("fixture catalogue v2");
+    expect(markup).toContain("fixture catalogue v3");
     for (const digest of Object.values(KIX_SDK_0_CONSUMPTION_DIGESTS)) {
       expect(markup).toContain(digest);
     }

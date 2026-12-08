@@ -1,3 +1,5 @@
+import type { StubResaleReads } from "./resale-read-stub.js";
+import { isProductResaleRead, productResaleRead, type FixtureResaleRead, type ResaleReadName, type ResaleReadRequest, type ResaleReadResult } from "./resale-market-reads.js";
 import type { CommerceJourneyCases } from "./commerce-journey-stub.js";
 import type { CommerceJourneyCall, JourneyProof } from "./commerce-journey-command.js";
 import {
@@ -166,12 +168,27 @@ export class StubProtocolAdapter implements CommerceProtocol {
   }
 
   private journeyCases: CommerceJourneyCases | undefined;
+  private resaleReads: Promise<StubResaleReads> | undefined;
+
+  private fixtureReads() {
+    return this.resaleReads ??= import("./resale-read-stub.js").then(
+      ({ StubResaleReads }) => new StubResaleReads(() => this.journeyCases),
+    );
+  }
+
+  async readResale<Q extends ResaleReadName>(request: { query: Q } & ResaleReadRequest<Q>): Promise<ResaleReadResult<Q>> {
+    if (isProductResaleRead(request.query)) return productResaleRead(request.query) as ResaleReadResult<Q>;
+    return (await this.fixtureReads()).read(request as ResaleReadRequest<FixtureResaleRead>) as ResaleReadResult<Q>;
+  }
 
   async advanceCommerceJourney(input: CommerceJourneyCall): Promise<JourneyProof> {
-    const { runStubCommerceJourney } = await import("./commerce-journey-stub.js");
+    const [{ runStubCommerceJourney }, reads] = await Promise.all([import("./commerce-journey-stub.js"), this.fixtureReads()]);
     // Its fixed logical clock and identities belong to this fixture journey.
     const cases = this.journeyCases ??= { ...createCaseStores(), settlementMarkers: new Map(), attemptedKeys: new Set() };
-    return runStubCommerceJourney(input, cases);
+    const { command, traceRetained } = reads.recordAttempt(input);
+    const proof = runStubCommerceJourney(input, command, cases);
+    reads.record(command, proof, traceRetained);
+    return proof;
   }
 
   describe(): AdapterMeta {

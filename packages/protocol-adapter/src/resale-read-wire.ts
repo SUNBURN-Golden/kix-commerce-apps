@@ -1,0 +1,266 @@
+/** Response fields from the pinned integration OpenAPI under /x-kix-contract-only/read/.
+ * This module contains types. Runtime validation uses the pinned document on Node.
+ */
+type FixtureClaim = {
+  legal_debtor_bound: false;
+  admission_granted: false;
+  right_cancelled: false;
+  bank_debit_observed: false;
+  external_return_closed: false;
+  funds_executed: false;
+  provenance: "MOCK_SETTLEMENT_ONLY";
+  claim_id: string;
+  trade_id: string;
+  currency: string;
+  debtor_role: string;
+  refund_bearer_policy: string;
+  policy: {
+    kind: string;
+    residual_payee: string;
+    fee_payee: string;
+    fee_bps: number;
+  };
+  obligations: Array<{
+    payee: string;
+    face: number;
+    distributed: number;
+    cancelled_unpaid: number;
+    recovery_due: number;
+    outstanding: number;
+  }>;
+  gross: number;
+  receivable_open: number;
+  confirmed_cash: number;
+  non_cash_accounted: number;
+  distributed_cash: number;
+  undistributed_cash: number;
+  refund_face: number;
+  refund_accepted: number;
+  refund_outstanding: number;
+  pg_adjustment_outstanding: number;
+  recovery_due: number;
+  distribution_order: Array<string> | null;
+  refund_beneficiary: string | null;
+  fixture_reclassified: boolean;
+  distribution_blocked: boolean;
+};
+
+type FixtureListing = {
+  listing_id: string;
+  show_id: string;
+  phase: string;
+  currency: string;
+  amount: number;
+  expires_ms: number;
+  expired: boolean;
+  provenance: "MOCK_GATE_ONLY";
+  lifecycle_authority: "IN_MEMORY_FSM";
+  external_marketplace: "UNSUPPORTED";
+  role_authenticated: false;
+  organizer_authenticated: false;
+  chain_grant_current: false;
+  durable: false;
+  quote_policy_approved: false;
+  discount_applied: false;
+  provider_fact_live: false;
+  funds_executed: false;
+  buyer_evidence_available: false;
+  chain_owner_current: false;
+  cross_channel_exclusive: false;
+  admission_routing_production: false;
+  private_proof_verified: false;
+  compensation_defined: false;
+  economic_finality_claimed: false;
+  venue_credential_reissued: false;
+  right_id: string;
+  seller_role: string;
+  recipient_role: string;
+  holder_role: string;
+  slot_state: string;
+  buyer_role: string | null;
+  hold_id: string | null;
+  payment_ref: string | null;
+  settlement_id: string | null;
+  transfer_id: string | null;
+  slot_right_id: string | null;
+  version: number;
+  current_version: number;
+  generation: number;
+  accepted_entries: number;
+  version_after: number | null;
+  external_payment: "UNSUPPORTED";
+  settlement_gate: "UNBOUND" | "BOUND" | "MOCK_COMMIT_OBSERVED";
+  terminal: boolean;
+  attached: boolean;
+  mock_settlement_commit_observed: boolean;
+  ownership_transferred: boolean;
+  prior_presentation_valid: boolean;
+};
+
+type FixtureListingSummary = {
+  listing_id: string;
+  show_id: string;
+  phase: string;
+  currency: string;
+  amount: number;
+  expires_ms: number;
+  expired: boolean;
+};
+
+type FixtureRight = {
+  right_id: string;
+  show_id: string;
+  holder_role: string;
+  state: string;
+  slot: number;
+  version: number;
+  generation: number;
+  listing_id: string | null;
+  admission_id: string | null;
+  last_payment: string | null;
+  last_payer: string | null;
+  last_amount: number | null;
+};
+
+type FixtureTicket = {
+  provenance: "MOCK_GATE_ONLY";
+  lifecycle_authority: "IN_MEMORY_FSM";
+  external_marketplace: "UNSUPPORTED";
+  role_authenticated: false;
+  organizer_authenticated: false;
+  chain_grant_current: false;
+  durable: false;
+  quote_policy_approved: false;
+  discount_applied: false;
+  provider_fact_live: false;
+  funds_executed: false;
+  buyer_evidence_available: false;
+  chain_owner_current: false;
+  cross_channel_exclusive: false;
+  admission_routing_production: false;
+  private_proof_verified: false;
+  compensation_defined: false;
+  economic_finality_claimed: false;
+  venue_credential_reissued: false;
+  right_id: string;
+  show_id: string;
+  holder_role: string;
+  slot: number;
+  version: number;
+  sale_phase: string | null;
+  reservation_id: string | null;
+  active_listing_id: string | null;
+  eligible: boolean;
+};
+
+export interface ResaleReadWireBodies {
+  list_open_listings: {
+    entries: Array<FixtureListingSummary>;
+    next_cursor: string | null;
+    truncated: boolean;
+  };
+  get_listing: FixtureListing;
+  get_right: {
+    provenance: "MOCK_GATE_ONLY";
+    lifecycle_authority: "IN_MEMORY_FSM";
+    external_marketplace: "UNSUPPORTED";
+    role_authenticated: false;
+    organizer_authenticated: false;
+    chain_grant_current: false;
+    durable: false;
+    quote_policy_approved: false;
+    discount_applied: false;
+    provider_fact_live: false;
+    funds_executed: false;
+    buyer_evidence_available: false;
+    chain_owner_current: false;
+    cross_channel_exclusive: false;
+    admission_routing_production: false;
+    private_proof_verified: false;
+    compensation_defined: false;
+    economic_finality_claimed: false;
+    venue_credential_reissued: false;
+    duplicate: false;
+    applied: "view_right";
+    logical_time_ms: number;
+    external_payment: "UNSUPPORTED";
+    right: FixtureRight;
+    ticket: FixtureTicket;
+  };
+  get_presentation: {
+    provenance: "MOCK_GATE_ONLY";
+    lifecycle_authority: "IN_MEMORY_FSM";
+    external_marketplace: "UNSUPPORTED";
+    role_authenticated: false;
+    organizer_authenticated: false;
+    chain_grant_current: false;
+    durable: false;
+    quote_policy_approved: false;
+    discount_applied: false;
+    provider_fact_live: false;
+    funds_executed: false;
+    buyer_evidence_available: false;
+    chain_owner_current: false;
+    cross_channel_exclusive: false;
+    admission_routing_production: false;
+    private_proof_verified: false;
+    compensation_defined: false;
+    economic_finality_claimed: false;
+    venue_credential_reissued: false;
+    duplicate: false;
+    applied: "view_presentation";
+    logical_time_ms: number;
+    external_payment: "UNSUPPORTED";
+    right: FixtureRight;
+    presentation: {
+      right_id: string;
+      holder_role: string;
+      current_holder_role: string;
+      version: number;
+      current_version: number;
+      matches_current_right: boolean;
+      venue_credential_reissued: false;
+      admission_routing_production: false;
+    };
+  };
+  get_settlement: {
+    legal_debtor_bound: false;
+    admission_granted: false;
+    right_cancelled: false;
+    bank_debit_observed: false;
+    external_return_closed: false;
+    funds_executed: false;
+    provenance: "MOCK_SETTLEMENT_ONLY";
+    lifecycle_authority: "IN_MEMORY_FSM";
+    external_payment: "UNSUPPORTED";
+    settlement_id: string;
+    phase: string;
+    trade_id: string;
+    currency: string;
+    debtor_role: string;
+    policy: {
+      kind: string;
+      residual_payee: string;
+      fee_payee: string;
+      fee_bps: number;
+    };
+    gross: number;
+    accepted_entries: number;
+    terminal: boolean;
+    mock_authorized: boolean;
+    commit_movement_id: string | null;
+    failure_reason: string | null;
+    cancel_reason: string | null;
+    provider_authorization_executed: false;
+    durable: false;
+    claim: FixtureClaim | null;
+  };
+  get_operation_recovery: {
+    status: "ACCEPTED";
+    retry_granted: false;
+    receipt: Readonly<Record<string, unknown>>;
+  } | {
+    status: "CUT_AVAILABLE";
+    retry_granted: false;
+  };
+}

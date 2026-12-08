@@ -1,10 +1,8 @@
 /** Test-only app-import seam. The canonical adapter module is shared with the app.
  * Inert unless a browser test installs __kixReadFault; no product build imports this.
  */
-import {
-  discoveryReadPortFor as discoveryFactory,
-  inventoryReadPortFor as inventoryFactory,
-} from "../../../packages/protocol-adapter/src/index";
+import { discoveryReadPortFor as discoveryFactory } from "../../../packages/protocol-adapter/src/discovery-read";
+import { inventoryReadPortFor as inventoryFactory } from "../../../packages/protocol-adapter/src/inventory-read";
 
 type Fault = {
   method: "readPage" | "readRow" | "readSummary" | "readSelection";

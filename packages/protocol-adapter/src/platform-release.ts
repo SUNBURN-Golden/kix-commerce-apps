@@ -1,4 +1,4 @@
-import { KIX_SDK_0_CONSUMPTION_DIGESTS } from "./sdk-consumption-tuple.js";
+import { KIX_SDK_0_CONSUMPTION_DIGESTS } from "./pin-display.js";
 import { COMMERCE_COMMAND_BINDINGS } from "./commerce-bindings.js";
 import { FIXTURE_CATALOGUE_VERSION, FIXTURE_SCREENS, liveTupleKey } from "./contract-fixtures.js";
 import {
@@ -7,8 +7,8 @@ import {
   checkDiscoveryReadTuple,
   type DiscoveryReadTuple,
 } from "./discovery-read.js";
-import { OPENAPI_INTEGRATION_GATE_PIN } from "./integration-gate-pin.js";
-import { OPENAPI_CONTRACT_PIN, PINNED_ACTIONS, PINNED_PROTOCOL_DOMAIN } from "./openapi-contract-pin.js";
+import { OPENAPI_INTEGRATION_GATE_DISPLAY as OPENAPI_INTEGRATION_GATE_PIN } from "./pin-display.js";
+import { OPENAPI_CONTRACT_DISPLAY as OPENAPI_CONTRACT_PIN, FIXTURE_ACTION_NAMES as PINNED_ACTIONS, PINNED_PROTOCOL_DOMAIN } from "./pin-display.js";
 import { OperationalQualificationController } from "./operational-qualification-controller.js";
 import {
   QUALIFICATION_DESK_ACTOR,

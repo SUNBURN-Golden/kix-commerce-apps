@@ -1,6 +1,7 @@
-import manifestRaw from "../vendor/kix-sdk-0/compat/manifests/manifest.bootstrap-2.json?raw";
-import sidecarRaw from "../vendor/kix-sdk-0/compat/manifests/manifest.bootstrap-2.json.sha256?raw";
-import profileRaw from "../vendor/kix-sdk-0/compat/profiles/bootstrap-2.profile.json?raw";
+import { SDK_DISPLAY } from "./pin-display.js";
+import manifestRaw from "../vendor/kix-sdk-0/compat/manifests/manifest.read-model-reference-1.json?raw";
+import sidecarRaw from "../vendor/kix-sdk-0/compat/manifests/manifest.read-model-reference-1.json.sha256?raw";
+import profileRaw from "../vendor/kix-sdk-0/compat/profiles/read-model-reference-1.profile.json?raw";
 import verifierRaw from "../vendor/kix-sdk-0/compat/verify_compat.mjs?raw";
 import canonicalVectorsRaw from "../vendor/kix-sdk-0/conformance/vectors/canonical-encoding.vectors.json?raw";
 import mixedVectorsRaw from "../vendor/kix-sdk-0/conformance/vectors/mixed-input.vectors.json?raw";
@@ -12,6 +13,7 @@ import clientRaw from "../vendor/kix-sdk-0/src/client.ts?raw";
 import jsonschemaRaw from "../vendor/kix-sdk-0/src/jsonschema.ts?raw";
 import manifestHelperRaw from "../vendor/kix-sdk-0/src/manifest.ts?raw";
 import contractOnlyOpenApiRaw from "../vendor/kix-protocol.contract-only.openapi.json?raw";
+import archivedGateRaw from "../vendor/kix-sdk-0/compat/inputs/integration-gate.read-model-reference-1.openapi.json?raw";
 import integrationGateOpenApiRaw from "../vendor/kix-protocol.integration-gate.openapi.json?raw";
 import {
   ACTION_BODY_MAP,
@@ -37,56 +39,41 @@ import { sha256Hex } from "./sha256.js";
 import { gitBlobId } from "./sha1.js";
 import { ProtocolError } from "./types.js";
 
-/**
- * Vendored p-sdk-0 tuple pin from SUNBURN-Golden/kix-protocol.
- * PR #433 introduced the bootstrap-2 SDK at 19cdc1c. The consumed checkout is
- * PR #483's merge at 4472b0f, and the provenance record binds both separately.
- * The consumed tuple is the manifest-v1 BOOTSTRAP bootstrap-2 profile: 40 core
- * commands plus 44 FSM commands, 84 total. The SDK binds the FSM source by its
- * path, digest and Git blob. The fixture ledger vendors the source separately.
- * bootstrap-1 stays vendored as history and is no longer consumed.
- * BOOTSTRAP grants catalogue-schema binding only. It is not semantic
- * conformance, not N/N-1, not production qualification, not audit or approval
- * evidence, and not a live HTTP server.
- */
+/** Active catalogue proof. Its archived gate and grant are specific to this manifest. */
 export const KIX_SDK_0_PIN = {
-  producerRepo: "SUNBURN-Golden/kix-protocol",
-  producerMergeSha: "4472b0fb64d377d97fd2993673a4485459986606",
-  producerHeadSha: "f678040e9de475aaa42602b85c2adcb120cf83ef",
-  producerMergeTree: "b2a13db82366784df1c01b8c80d12a094832db93",
-  producerProvenanceSha256: "1dd0ff098fcc1002f185fe3d22776bf956516147ce6309b0e4d58fe44d454fe5",
-  producerSourceCommit: "c2cde86e21a6e5ba6f24a56548636db6d0a34c6f",
-  producerSourceTree: "394084b15e01bbe4a5612aeb3431f3278c43dd85",
+  ...SDK_DISPLAY,
+  producerHeadSha: "1969dd00b42feb8b6ab8b0c0c66d1a543ecc8dec",
+  producerMergeTree: "7911b62621736f3b1b941a267942214b3160e6f8",
+  producerProvenanceSha256: "746b2eaf78c3dde6091f4053ee03c6227fd76776f773c850a1c320673e5b6499",
+  producerSourceCommit: "672b3a9052e4171096295dea84707d7325a542fa",
+  producerSourceTree: "57ed7d55d8255427b22adbdfd68414f0761e5d91",
   producerSourcePath: "reference/v0.3-rc1/protocol_contract.json",
   producerSourceSha256: "ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",
   producerSourceGitBlob: "619ae21c82ca3df5661bd3831613f15fa65225ff",
   vendorRoot: "packages/protocol-adapter/vendor/kix-sdk-0",
   producerSdkRoot: "sdk",
   manifestSchemaVersion: "kix-compat-manifest/1",
-  manifestPath: "sdk/compat/manifests/manifest.bootstrap-2.json",
-  manifestSha256: "eec1750532d319ea06d8ae61bafa77316067088a84a9b70d20a1f6966dfba1e0",
-  sidecarSha256: "bb4903cb817829f9513b47fc1f60498744ed93355ae8b61511a15a31aa99c8c3",
-  profileKind: "BOOTSTRAP",
-  profileRevision: "bootstrap-2",
-  profileSha256: "c356b923997cefc132e63e73a179d5922dd7cb2124b9e9b399c662cd49803b73",
-  profilePath: "sdk/compat/profiles/bootstrap-2.profile.json",
-  grants: "catalogue-schema-binding only",
+  manifestPath: "sdk/compat/manifests/manifest.read-model-reference-1.json",
+  sidecarSha256: "05f987a9a1351ddea9cf76d94e40c0fac580208813baabef7c6cecc31bedd3d4",
+  profilePath: "sdk/compat/profiles/read-model-reference-1.profile.json",
+  archivedGateSha256: "773abae8a27666e9c16467826a9bc4de3e42f8c9256ae4edc908dcfa774ffaa5",
+  archivedGateGitBlob: "69b2b027b605c71438ee26d5d6c483de600fc959",
   cataloguePath: "sdk/generated/catalogue.ts",
-  catalogueSha256: "3162d47c51ffad755f80086850bbcbb7ae4a846c4df47ffa57b0e44f9eced0b5",
   generatorPath: "sdk/generate/generate_client.mjs",
-  generatorSha256: "66f0e2010c6511d322f8dfc7e8932d27d25e154ac0b3d6083f19f97af6124bb7",
+  generatorSha256: "227fe42fd039db31a730d975abdfeb509211083464a2e91c92eca50c1e601690",
   generatorToolchain: "node-24",
   clientSha256: "0f3650dc84bd34c74bb9a48fe9e6523c0b51665bdbcbd1313e7f94b5a3a4715e",
   jsonschemaSha256: "bfb69963dd275f80f870125fb312a0214dd473bb6df5b67543b0d7f0267f6afd",
   manifestHelperSha256: "18dc1693e58ad98766495faebe4d2e1ca5e23df92b9864b64ef497336ce1f557",
-  sdkPinFileSha256: "cc68ea950560506a9e8a632ac5b9e634e037d5eaad6b12885d65ea99f9ca160a",
-  verifierSha256: "8628518c41b4110f0adf9a5d841240ae06dc6c1fa5d5c4974f00d96a718c5de6",
-  commandCount: 84,
+  sdkPinFileSha256: "c82b38e2c3f783272de60eba8401eefd8687bffd57394deaf3639a5ba7511a6a",
+  verifierSha256: "54f6edb9142f3abc0b4eb994e81bbc53e56049d20c7795e175dcad85a9876ed6",
+  commandCount: 94,
   coreCommandCount: 40,
   fsmCommandCount: 44,
+  readCommandCount: 10,
   fsmSourcePath: "docs/contracts/openapi/fsm-command-contract.json",
-  fsmSourceSha256: "342e97cb37b199622d7bb436ca9164690d969b797058aaa539ff417cab01411c",
-  fsmSourceGitBlob: "3771a8739b906a478b54c597df37e27d1afc5f21",
+  fsmSourceSha256: "2732173bd7a4fe71cfea4201f53261aaae59b0fe5416f64fe0a4e216ecd73f5f",
+  fsmSourceGitBlob: "d3eaf469e4b3c1ffda7d7ecd5b52a84524525356",
   semanticConformance: false,
   liveHttpServer: false,
   productionEndpoint: false,
@@ -154,6 +141,7 @@ export interface SdkPinInputs {
   manifestHelperRaw: string;
   contractOnlyOpenApiRaw: string;
   integrationGateOpenApiRaw: string;
+  archivedGateRaw: string;
 }
 
 export const VENDORED_SDK_PIN_INPUTS: SdkPinInputs = {
@@ -172,6 +160,7 @@ export const VENDORED_SDK_PIN_INPUTS: SdkPinInputs = {
   manifestHelperRaw,
   contractOnlyOpenApiRaw,
   integrationGateOpenApiRaw,
+  archivedGateRaw,
 };
 
 function keysOf(value: unknown): string[] | null {
@@ -292,14 +281,21 @@ export function collectSdkPinErrors(inputs: SdkPinInputs = VENDORED_SDK_PIN_INPU
       OPENAPI_CONTRACT_PIN.openApiFileSha256,
       inputs.contractOnlyOpenApiRaw,
     ],
-    [
-      "integration_gate",
-      isRecord(contract) ? contract.integration_gate : undefined,
-      OPENAPI_INTEGRATION_GATE_PIN.openApiPath,
-      OPENAPI_INTEGRATION_GATE_PIN.openApiFileSha256,
-      inputs.integrationGateOpenApiRaw,
-    ],
   ];
+  const archive = isRecord(contract) ? contract.integration_gate : undefined;
+  if (!isRecord(archive) || !sameKeys(keysOf(archive), ["gitBlob", "path", "sha256"]) ||
+      archive.path !== OPENAPI_INTEGRATION_GATE_PIN.openApiPath ||
+      archive.sha256 !== KIX_SDK_0_PIN.archivedGateSha256 ||
+      archive.gitBlob !== KIX_SDK_0_PIN.archivedGateGitBlob) {
+    errors.push("archived integration_gate binding drift");
+  }
+  if (sha256Hex(inputs.archivedGateRaw) !== KIX_SDK_0_PIN.archivedGateSha256 ||
+      gitBlobId(bytes(inputs.archivedGateRaw)) !== KIX_SDK_0_PIN.archivedGateGitBlob) {
+    errors.push("archived integration_gate bytes drift");
+  }
+  if (sha256Hex(inputs.integrationGateOpenApiRaw) !== OPENAPI_INTEGRATION_GATE_PIN.openApiFileSha256) {
+    errors.push("integration_gate bytes drift");
+  }
   let contractOnlyDoc: Record<string, unknown> | null = null;
   for (const [label, ref, pinPath, pinSha256, raw] of fileRefs) {
     if (!sameKeys(keysOf(ref), ["gitBlob", "path", "sha256"])) {
@@ -414,8 +410,8 @@ export function collectSdkPinErrors(inputs: SdkPinInputs = VENDORED_SDK_PIN_INPU
     if (profile.manifest_schema_version !== KIX_SDK_0_PIN.manifestSchemaVersion) {
       errors.push("profile manifest_schema_version drift");
     }
-    if (profile.profile_kind === "BOOTSTRAP" && profile.grants !== KIX_SDK_0_PIN.grants) {
-      errors.push("BOOTSTRAP grants drift");
+    if (profile.grants !== KIX_SDK_0_PIN.grants) {
+      errors.push("catalogue profile grants drift");
     }
     if (Array.isArray(manifest.vectors) && canonicalStringify(profile.vectors) !== canonicalStringify(manifest.vectors)) {
       errors.push("profile and manifest vectors differ");
@@ -541,28 +537,19 @@ function checkProducerProvenance(inputs: SdkPinInputs, errors: string[]): void {
     errors.push("producer provenance canonical form drift");
     return;
   }
-  if (!sameKeys(keysOf(value), ["checks", "merge", "producer", "schema", "sdkIntroduction"])) {
-    errors.push("producer provenance field set drift");
-  }
-  if (value.schema !== "kix-p-sdk-0-producer-provenance/3") {
+  if (!sameKeys(keysOf(value), ["merge", "producer", "resaleReadTransport", "schema", "sdkIntroduction"]) ||
+      value.schema !== "kix-p-sdk-0-producer-provenance/4") {
     errors.push("producer provenance schema drift");
   }
-  checkMergeProvenance(value, {
-    pr: 483,
-    headSha: KIX_SDK_0_PIN.producerHeadSha,
-    mergeSha: KIX_SDK_0_PIN.producerMergeSha,
-    mergeTree: KIX_SDK_0_PIN.producerMergeTree,
-    mergedAt: "2026-11-20T04:25:13Z",
-  }, [
-    ["CodeQL", 136055688101],
-    ["protocol", 136055468935],
-    ["rights-scale", 136055468693],
-    ["kernel", 136055467814],
-    ["Analyze (actions)", 136055463794],
-    ["Analyze (javascript-typescript)", 136055463781],
-    ["Analyze (rust)", 136055463777],
-    ["Analyze (python)", 136055463411],
-  ], "producer", "success", errors);
+  const merge = value.merge;
+  if (!isRecord(merge) || merge.repository !== KIX_SDK_0_PIN.producerRepo || merge.pr !== 500 ||
+      merge.headSha !== KIX_SDK_0_PIN.producerHeadSha || merge.mergeSha !== KIX_SDK_0_PIN.producerMergeSha ||
+      merge.mergedAt !== "2026-11-28T06:43:44Z" ||
+      merge.headTree !== "785c1bcbff1252b1e42ff4940a8f323a305f1354" ||
+      merge.mergeTree !== KIX_SDK_0_PIN.producerMergeTree ||
+      merge.mergeTree !== OPENAPI_INTEGRATION_GATE_PIN.protocolMergeTree) {
+    errors.push("producer merge binding drift");
+  }
 
   const introduction = value.sdkIntroduction;
   if (!isRecord(introduction) || !sameKeys(keysOf(introduction), ["checks", "merge"])) {
@@ -635,7 +622,8 @@ function checkGeneratedCataloguePin(errors: string[]): void {
   if (
     OPENAPI_PIN.coreCommandCount !== KIX_SDK_0_PIN.coreCommandCount ||
     OPENAPI_PIN.fsmCommandCount !== KIX_SDK_0_PIN.fsmCommandCount ||
-    KIX_SDK_0_PIN.coreCommandCount + KIX_SDK_0_PIN.fsmCommandCount !== KIX_SDK_0_PIN.commandCount
+    OPENAPI_PIN.readCommandCount !== KIX_SDK_0_PIN.readCommandCount ||
+    KIX_SDK_0_PIN.coreCommandCount + KIX_SDK_0_PIN.fsmCommandCount + KIX_SDK_0_PIN.readCommandCount !== KIX_SDK_0_PIN.commandCount
   ) {
     errors.push("generated command split drift");
   }
@@ -705,7 +693,8 @@ function checkSdkPinFile(inputs: SdkPinInputs, errors: string[]): void {
   }
   if (
     pin.coreCommandCount !== KIX_SDK_0_PIN.coreCommandCount ||
-    pin.fsmCommandCount !== KIX_SDK_0_PIN.fsmCommandCount
+    pin.fsmCommandCount !== KIX_SDK_0_PIN.fsmCommandCount ||
+    pin.readCommandCount !== KIX_SDK_0_PIN.readCommandCount
   ) {
     errors.push("sdk-pin command split drift");
   }
@@ -795,7 +784,7 @@ export function requireSdkPin(): typeof KIX_SDK_0_PIN {
     throw new ProtocolError("SDK pin is not verified.");
   }
   if (
-    KIX_SDK_0_PIN.profileKind !== "BOOTSTRAP" ||
+    KIX_SDK_0_PIN.profileKind !== "SEMANTIC_CONFORMANCE" || KIX_SDK_0_PIN.grants !== "none" ||
     KIX_SDK_0_PIN.semanticConformance !== false ||
     KIX_SDK_0_PIN.liveHttpServer !== false ||
     KIX_SDK_0_PIN.productionEndpoint !== false ||

@@ -38,7 +38,7 @@ export function selectShellProtocol(options: ShellProtocolOptions = {}): ShellPr
   return {
     environment: "integration-http",
     protocol: null,
-    ready: import("./http-entry.js").then(({ createVerifiedHttpProtocol }) =>
+    ready: import("#kix-http-entry").then(({ createVerifiedHttpProtocol }) =>
       createVerifiedHttpProtocol({ ...options, baseUrl }),
     ),
   };

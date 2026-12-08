@@ -1,4 +1,4 @@
-import { KIX_SDK_0_CONSUMPTION_DIGESTS } from "./sdk-consumption-tuple.js";
+import { KIX_SDK_0_CONSUMPTION_DIGESTS } from "./pin-display.js";
 import { JOURNEY_NOT_COMPOSED, type JourneyNotComposed } from "./booking-journey.js";
 import { COMMERCE_COMMAND_BINDINGS } from "./commerce-bindings.js";
 import { FIXTURE_CATALOGUE_VERSION, FIXTURE_SCREENS } from "./contract-fixtures.js";
@@ -8,7 +8,7 @@ import {
   checkDiscoveryReadTuple,
   type DiscoveryReadTuple,
 } from "./discovery-read.js";
-import { OPENAPI_INTEGRATION_GATE_PIN } from "./integration-gate-pin.js";
+import { OPENAPI_INTEGRATION_GATE_DISPLAY as OPENAPI_INTEGRATION_GATE_PIN } from "./pin-display.js";
 import {
   MOBILE_DESK_ACTOR,
   createNotBoundMobileShell,
@@ -22,7 +22,7 @@ import {
   type MarketplaceBenchPort,
 } from "./marketplace-performance.js";
 import { MarketplaceBenchController } from "./marketplace-performance-controller.js";
-import { OPENAPI_CONTRACT_PIN } from "./openapi-contract-pin.js";
+import { OPENAPI_CONTRACT_DISPLAY as OPENAPI_CONTRACT_PIN } from "./pin-display.js";
 import {
   PLATFORM_DESK_ACTOR,
   PLATFORM_REFUND_NOT_BOUND,

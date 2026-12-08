@@ -21,13 +21,13 @@ describe("cold shell selection and lazy verification", () => {
     expect(() => selectShellProtocol({ mode: "http" })).toThrow("KIX_PROTOCOL_API_BASE is required");
   });
 
-  it("rejects a one-byte mutation in every one of the 15 inputs before HTTP construction or an exchange", async () => {
+  it("rejects a one-byte mutation in every one of the 16 inputs before HTTP construction or an exchange", async () => {
     const { verifyLazyPins } = await import("../../../../packages/protocol-adapter/src/http-entry");
     const { VENDORED_SDK_PIN_INPUTS, KIX_SDK_0_PIN } = await import("../../../../packages/protocol-adapter/src/sdk-pin");
     const { assertOpenApiContractRaw } = await import("../../../../packages/protocol-adapter/src/openapi-contract-pin");
     const { assertIntegrationGateRaw } = await import("../../../../packages/protocol-adapter/src/integration-gate-pin");
     expect(verifyLazyPins()).toBe(KIX_SDK_0_PIN);
-    expect(Object.keys(VENDORED_SDK_PIN_INPUTS)).toHaveLength(15);
+    expect(Object.keys(VENDORED_SDK_PIN_INPUTS)).toHaveLength(16);
     const fetchImpl = vi.fn<typeof fetch>();
     for (const key of Object.keys(VENDORED_SDK_PIN_INPUTS) as (keyof typeof VENDORED_SDK_PIN_INPUTS)[]) {
       const pinInputs = { ...VENDORED_SDK_PIN_INPUTS, [key]: changed(VENDORED_SDK_PIN_INPUTS[key]) };

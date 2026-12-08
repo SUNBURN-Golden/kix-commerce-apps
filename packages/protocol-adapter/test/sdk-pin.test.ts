@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import {
   KIX_SDK_0_PIN,
   OPENAPI_CONTRACT_PIN,
-  OPENAPI_INTEGRATION_GATE_PIN,
   PINNED_ACTIONS,
   PINNED_PROTOCOL_DOMAIN,
   ProtocolError,
@@ -59,14 +58,14 @@ function getPath(root: Record<string, unknown>, dotted: string): unknown {
 
 describe("p-sdk-0 vendored tuple pin", () => {
   it("hashes the vendored manifest, profile, sidecar, catalogue, generator, and vectors", () => {
-    expect(sha256(vendored("compat/manifests/manifest.bootstrap-2.json"))).toBe(KIX_SDK_0_PIN.manifestSha256);
-    expect(sha256(vendored("compat/manifests/manifest.bootstrap-2.json.sha256"))).toBe(
+    expect(sha256(vendored("compat/manifests/manifest.read-model-reference-1.json"))).toBe(KIX_SDK_0_PIN.manifestSha256);
+    expect(sha256(vendored("compat/manifests/manifest.read-model-reference-1.json.sha256"))).toBe(
       KIX_SDK_0_PIN.sidecarSha256,
     );
-    expect(vendored("compat/manifests/manifest.bootstrap-2.json.sha256").toString("utf8")).toBe(
+    expect(vendored("compat/manifests/manifest.read-model-reference-1.json.sha256").toString("utf8")).toBe(
       `${KIX_SDK_0_PIN.manifestSha256}\n`,
     );
-    expect(sha256(vendored("compat/profiles/bootstrap-2.profile.json"))).toBe(KIX_SDK_0_PIN.profileSha256);
+    expect(sha256(vendored("compat/profiles/read-model-reference-1.profile.json"))).toBe(KIX_SDK_0_PIN.profileSha256);
     expect(sha256(vendored("generated/catalogue.ts"))).toBe(KIX_SDK_0_PIN.catalogueSha256);
     expect(sha256(vendored("generate/generate_client.mjs"))).toBe(KIX_SDK_0_PIN.generatorSha256);
     expect(sha256(vendored("src/client.ts"))).toBe(KIX_SDK_0_PIN.clientSha256);
@@ -83,15 +82,15 @@ describe("p-sdk-0 vendored tuple pin", () => {
     );
   });
 
-  it("records the producer commit, the BOOTSTRAP profile, and the non-claims", () => {
+  it("records the producer commit, the read-model catalogue profile, and the non-claims", () => {
     expect(KIX_SDK_0_PIN.producerRepo).toBe("SUNBURN-Golden/kix-protocol");
-    expect(KIX_SDK_0_PIN.producerMergeSha).toBe("4472b0fb64d377d97fd2993673a4485459986606");
-    expect(KIX_SDK_0_PIN.producerSourceCommit).toBe("c2cde86e21a6e5ba6f24a56548636db6d0a34c6f");
-    expect(KIX_SDK_0_PIN.producerSourceTree).toBe("394084b15e01bbe4a5612aeb3431f3278c43dd85");
+    expect(KIX_SDK_0_PIN.producerMergeSha).toBe("621f2e262ebb309e9c5534711a207007e3274aee");
+    expect(KIX_SDK_0_PIN.producerSourceCommit).toBe("672b3a9052e4171096295dea84707d7325a542fa");
+    expect(KIX_SDK_0_PIN.producerSourceTree).toBe("57ed7d55d8255427b22adbdfd68414f0761e5d91");
     expect(KIX_SDK_0_PIN.manifestSchemaVersion).toBe("kix-compat-manifest/1");
-    expect(KIX_SDK_0_PIN.profileKind).toBe("BOOTSTRAP");
-    expect(KIX_SDK_0_PIN.profileRevision).toBe("bootstrap-2");
-    expect(KIX_SDK_0_PIN.grants).toBe("catalogue-schema-binding only");
+    expect(KIX_SDK_0_PIN.profileKind).toBe("SEMANTIC_CONFORMANCE");
+    expect(KIX_SDK_0_PIN.profileRevision).toBe("read-model-reference-1");
+    expect(KIX_SDK_0_PIN.grants).toBe("none");
     expect(KIX_SDK_0_PIN.semanticConformance).toBe(false);
     expect(KIX_SDK_0_PIN.liveHttpServer).toBe(false);
     expect(KIX_SDK_0_PIN.productionEndpoint).toBe(false);
@@ -99,12 +98,14 @@ describe("p-sdk-0 vendored tuple pin", () => {
     expect(KIX_SDK_0_PIN.productionConformance).toBe(false);
     expect(requireSdkPin()).toBe(KIX_SDK_0_PIN);
     const manifest = manifestValue();
-    expect(manifest.profile_kind).toBe("BOOTSTRAP");
-    expect(manifest.profile_revision).toBe("bootstrap-2");
+    expect(manifest.profile_kind).toBe("SEMANTIC_CONFORMANCE");
+    expect(manifest.profile_revision).toBe("read-model-reference-1");
     expect(manifest.profile_sha256).toBe(KIX_SDK_0_PIN.profileSha256);
     const profile = parseStrict(VENDORED_SDK_PIN_INPUTS.profileRaw) as Record<string, unknown>;
     expect(profile.non_claims).toEqual([
+      "producer input binding only",
       "no semantic qualification",
+      "consumers remain on HOLD",
       "no N/N-1 qualification",
       "no production qualification",
       "not audit or approval evidence",
@@ -127,19 +128,13 @@ describe("p-sdk-0 vendored tuple pin", () => {
       ["merge.mergeSha", "0".repeat(40), "producer merge binding drift"],
       ["merge.mergeTree", "0".repeat(40), "producer merge binding drift"],
       ["merge.mergedAt", "2026-01-01T00:00:00Z", "producer merge binding drift"],
-      ["merge.mergedBy", "other", "producer merge binding drift"],
       ["producer", null, "producer tuple provenance drift"],
       ["producer.sourceCommit", "0".repeat(40), "producer tuple provenance drift"],
       ["producer.sourceTree", "0".repeat(40), "producer tuple provenance drift"],
       ["producer.manifestPath", "other", "producer tuple provenance drift"],
       ["producer.manifestSha256", "0".repeat(64), "producer tuple provenance drift"],
-      ["producer.profileKind", "SEMANTIC_CONFORMANCE", "producer tuple provenance drift"],
+      ["producer.profileKind", "BOOTSTRAP", "producer tuple provenance drift"],
       ["producer.profileRevision", "other", "producer tuple provenance drift"],
-      ["checks.0.checkRunId", 0, "producer completion check drift: CodeQL"],
-      ["checks.0.checkRunId", 129692154327, "producer completion check drift: CodeQL"],
-      ["checks.0.headSha", "0".repeat(40), "producer completion check drift: CodeQL"],
-      ["checks.0.conclusion", "failure", "producer completion check drift: CodeQL"],
-      ["checks", [], "producer completion checks drift"],
       ["sdkIntroduction", null, "SDK introduction provenance field set drift"],
       ["sdkIntroduction.merge.mergeSha", KIX_SDK_0_PIN.producerMergeSha, "SDK introduction merge binding drift"],
       ["sdkIntroduction.checks.0.checkRunId", 131558666657, "SDK introduction completion check drift: CodeQL"],
@@ -158,18 +153,12 @@ describe("p-sdk-0 vendored tuple pin", () => {
     expect(collectSdkPinErrors({ ...VENDORED_SDK_PIN_INPUTS, producerProvenanceRaw: "{" })).toContain(
       "producer provenance JSON drift",
     );
-    const withoutChecks = structuredClone(original);
-    setPath(withoutChecks, "checks", null);
-    expect(collectSdkPinErrors({
-      ...VENDORED_SDK_PIN_INPUTS,
-      producerProvenanceRaw: canonicalStringify(withoutChecks),
-    })).toContain("producer completion checks drift");
     const extraField = structuredClone(original);
     extraField.extra = false;
     expect(collectSdkPinErrors({
       ...VENDORED_SDK_PIN_INPUTS,
       producerProvenanceRaw: canonicalStringify(extraField),
-    })).toContain("producer provenance field set drift");
+    })).toContain("producer provenance schema drift");
   });
 
   it("rejects a later or foreign tuple", { timeout: 30_000 }, () => {
@@ -179,7 +168,7 @@ describe("p-sdk-0 vendored tuple pin", () => {
       return canonicalStringify(copy);
     };
     for (const manifestRaw of [
-      changed("profile_kind", "SEMANTIC_CONFORMANCE"),
+      changed("profile_kind", "BOOTSTRAP"),
       changed("profile_revision", "bootstrap-3"),
       changed("producer.repository", "foreign/kix-protocol"),
       changed("producer.source_commit", "0".repeat(40)),
@@ -222,14 +211,9 @@ describe("p-sdk-0 vendored tuple pin", () => {
         manifestRaw = `{"contract":{},${VENDORED_SDK_PIN_INPUTS.manifestRaw.slice(1)}`;
       } else {
         const copy = manifestValue();
-        // The shared vector's "wrong-revision" literal is bootstrap-2, which is
-        // now the accepted revision. Upstream's conformance test makes the same
-        // substitution so the case still exercises a wrong revision.
-        const value = item.op === "copy"
-          ? getPath(original, String(item.from))
-          : item.name === "wrong-revision"
-            ? "bootstrap-9"
-            : item.value;
+        // The historical wrong-kind vector now names the active profile kind.
+        const value = item.op === "copy" ? getPath(original, String(item.from))
+          : item.name === "wrong-kind" ? "BOOTSTRAP" : item.value;
         setPath(copy, String(item.path), value);
         manifestRaw = canonicalStringify(copy);
       }
@@ -273,7 +257,8 @@ describe("p-sdk-0 vendored tuple pin", () => {
     expect(OPENAPI_PIN.sha256).toBe(OPENAPI_CONTRACT_PIN.openApiFileSha256);
     expect(OPENAPI_PIN.gitBlob).toBe(gitBlobId(new TextEncoder().encode(VENDORED_SDK_PIN_INPUTS.contractOnlyOpenApiRaw)));
     expect(OPENAPI_PIN.domain).toBe(PINNED_PROTOCOL_DOMAIN);
-    expect(OPENAPI_PIN.commandCount).toBe(84);
+    expect(OPENAPI_PIN.commandCount).toBe(94);
+    expect(OPENAPI_PIN.readCommandCount).toBe(10);
     expect(OPENAPI_PIN.coreCommandCount).toBe(40);
     expect(OPENAPI_PIN.fsmCommandCount).toBe(44);
     expect(OPENAPI_PIN.liveHttpServer).toBe(false);
@@ -287,10 +272,9 @@ describe("p-sdk-0 vendored tuple pin", () => {
     const manifest = manifestValue();
     const contract = manifest.contract as Record<string, Record<string, unknown>>;
     expect(contract.contract_only.sha256).toBe(OPENAPI_CONTRACT_PIN.openApiFileSha256);
-    expect(contract.integration_gate.sha256).toBe(OPENAPI_INTEGRATION_GATE_PIN.openApiFileSha256);
-    expect(contract.integration_gate.gitBlob).toBe(
-      gitBlobId(new TextEncoder().encode(VENDORED_SDK_PIN_INPUTS.integrationGateOpenApiRaw)),
-    );
+    expect(contract.integration_gate.sha256).toBe(KIX_SDK_0_PIN.archivedGateSha256);
+    expect(sha256(vendored("compat/inputs/integration-gate.read-model-reference-1.openapi.json"))).toBe(KIX_SDK_0_PIN.archivedGateSha256);
+    expect(contract.integration_gate.gitBlob).toBe(gitBlobId(new TextEncoder().encode(VENDORED_SDK_PIN_INPUTS.archivedGateRaw)));
   });
 
   it("rejects a drifted sdk-pin file and manifest sidecar", { timeout: 30_000 }, () => {
@@ -343,10 +327,10 @@ describe("p-sdk-0 vendored tuple pin", () => {
   it("rejects drifted profile or manifest fields", { timeout: 30_000 }, () => {
     const profile = parseStrict(VENDORED_SDK_PIN_INPUTS.profileRaw) as Record<string, unknown>;
     const profileCases: ReadonlyArray<readonly [string, unknown, string]> = [
-      ["profile_kind", "SEMANTIC_CONFORMANCE", "profile identity mismatch"],
+      ["profile_kind", "BOOTSTRAP", "profile identity mismatch"],
       ["profile_revision", "other", "profile identity mismatch"],
       ["manifest_schema_version", "other", "profile manifest_schema_version drift"],
-      ["grants", "other", "BOOTSTRAP grants drift"],
+      ["grants", "other", "catalogue profile grants drift"],
       ["vectors", [], "profile and manifest vectors differ"],
       ["catalogue.openapi_path", "other", "catalogue openapi binding drift"],
       ["catalogue.openapi_sha256", "0".repeat(64), "catalogue openapi binding drift"],

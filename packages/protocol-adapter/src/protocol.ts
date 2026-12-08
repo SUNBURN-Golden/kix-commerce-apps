@@ -1,3 +1,4 @@
+import type { ResaleReadPort } from "./resale-market-reads.js";
 import type { CommerceJourneyPort } from "./commerce-journey-command.js";
 import type { TransportObservation } from "./operational-error.js";
 import type { SurfaceId } from "./surfaces.js";
@@ -71,7 +72,7 @@ import type {
  * HttpProtocolAdapter leaves these methods not-bound when the published
  * command body is not the same shape. The stub still serves the desk.
  */
-export interface CommerceProtocol {
+export interface CommerceProtocol extends ResaleReadPort {
   advanceCommerceJourney: CommerceJourneyPort["advanceCommerceJourney"];
   describe(): AdapterMeta;
   /**

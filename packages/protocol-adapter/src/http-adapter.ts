@@ -1,26 +1,20 @@
 import { fixtureWritesOnNode } from "#kix-fixture-node";
-import { COMMAND_SCHEMAS, type CommandName } from "#kix-sdk-0/catalogue";
+import { buildLocalCallEnvelope, dispatchResaleRead, isHttpLocalCallAction, qualifiedFixtureCommand, requireHttpPins, ResaleRecoveryAttempts } from "#kix-adapter-transport";
 import { GateRejectedError } from "./call-outcome.js";
 import type { CommerceJourneyCall, JourneyProof } from "./commerce-journey-command.js";
 import { ADMISSION_TRANSPORT_NOTE, admissionBoundaryPresentation } from "./admission-case.js";
 import { assertJourneyResult } from "./journey-receipts.js";
 import { COMMERCE_COMMAND_BINDINGS, type CommerceMethod } from "./commerce-bindings.js";
 import {
-  INTEGRATION_GATE_HEALTH_PATH,
-  INTEGRATION_GATE_LOOPBACK_HOST,
-  INTEGRATION_GATE_READY_PATH,
-  INTEGRATION_GATE_TRANSPORT,
-  OPENAPI_INTEGRATION_GATE_PIN,
-  requireIntegrationGatePin,
-} from "./integration-gate-pin.js";
-import { buildLocalCallEnvelope, type LocalCallInput } from "./local-call.js";
+  INTEGRATION_GATE_HEALTH_PATH, INTEGRATION_GATE_LOOPBACK_HOST, INTEGRATION_GATE_READY_PATH,
+  INTEGRATION_GATE_TRANSPORT, OPENAPI_INTEGRATION_GATE_DISPLAY, CONTRACT_ONLY_LOCAL_CALL_METHOD,
+  CONTRACT_ONLY_LOCAL_CALL_PATH, PINNED_PROTOCOL_DOMAIN,
+} from "./pin-display.js";
+import type { LocalCallInput } from "./local-call.js";
 import {
-  CONTRACT_ONLY_LOCAL_CALL_METHOD,
-  CONTRACT_ONLY_LOCAL_CALL_PATH,
-  PINNED_ACTIONS,
-  PINNED_PROTOCOL_DOMAIN,
-  requireOpenApiContractPin,
-} from "./openapi-contract-pin.js";
+  isProductResaleRead, productResaleRead, type FixtureResaleRead, type ResaleReadName,
+  type ResaleReadRequest, type ResaleReadResult,
+} from "./resale-market-reads.js";
 import { integrationHttpObservation, mapOperationalError, type TransportObservation } from "./operational-error.js";
 import { assertLocalCallReceipt, enforceRemotePayloadGuards } from "./payload-guards.js";
 import { isRecord } from "./record.js";
@@ -109,7 +103,7 @@ const MAX_TIMER_MS = 2_147_483_647;
  * the pinned gate request timeout, so a gate that answers inside its own limit
  * is never cut off. A timeout is not a retry signal.
  */
-export const INTEGRATION_HTTP_TIMEOUT_MS = OPENAPI_INTEGRATION_GATE_PIN.requestTimeoutSeconds * 2 * 1000;
+export const INTEGRATION_HTTP_TIMEOUT_MS = OPENAPI_INTEGRATION_GATE_DISPLAY.requestTimeoutSeconds * 2 * 1000;
 
 export interface HttpProtocolAdapterOptions {
   /** Overrides INTEGRATION_HTTP_TIMEOUT_MS. Must be a positive integer. */
@@ -118,7 +112,7 @@ export interface HttpProtocolAdapterOptions {
 
 /**
  * HTTP mode talks only to an explicit loopback base URL, and only with the
- * published local-call path. Desk methods stay not-bound when their arguments
+ * published local-call and qualified resale read paths. Desk methods stay not-bound when their arguments
  * are not a command body. invokeLocalCall posts that envelope to the
  * non-production integration gate. This class does not start a server, does
  * not choose a public host, and does not disburse credit.
@@ -127,15 +121,15 @@ export interface HttpProtocolAdapterOptions {
 export class HttpProtocolAdapter implements CommerceProtocol {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly recoveryAttempts = new ResaleRecoveryAttempts();
   readonly #fixtureEvidence = new WeakMap<CommerceJourneyCall, JourneyProof>();
 
   constructor(
     baseUrl: string,
-    private readonly fetchImpl: FetchLike = globalFetch,
+    private readonly fetchImpl?: FetchLike,
     options: HttpProtocolAdapterOptions = {},
   ) {
-    requireOpenApiContractPin();
-    requireIntegrationGatePin();
+    requireHttpPins();
     this.baseUrl = requireLoopbackBase(baseUrl);
     const timeoutMs = options.timeoutMs ?? INTEGRATION_HTTP_TIMEOUT_MS;
     if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMER_MS) {
@@ -515,24 +509,36 @@ export class HttpProtocolAdapter implements CommerceProtocol {
     return this.call(input);
   }
 
+  async readResale<Q extends ResaleReadName>(request: { query: Q } & ResaleReadRequest<Q>): Promise<ResaleReadResult<Q>> {
+    if (isProductResaleRead(request.query)) return productResaleRead(request.query) as ResaleReadResult<Q>;
+    if (!fixtureWritesOnNode) {
+      return { kind: "NOT_BOUND", query: request.query, reason: "Fixture HTTP reads require Node loopback." } as ResaleReadResult<Q>;
+    }
+    return dispatchResaleRead(request as ResaleReadRequest<FixtureResaleRead>,
+      (path, init, directSend) => this.exchange(this.endpoint(path), init, { send: this.fetchImpl ?? directSend }),
+      this.recoveryAttempts) as Promise<ResaleReadResult<Q>>;
+  }
+
   async advanceCommerceJourney(input: CommerceJourneyCall): Promise<JourneyProof> {
     if (!fixtureWritesOnNode) throw new ProtocolError("Fixture HTTP writes require Node loopback.", "NOT_BOUND");
-    const { qualifiedFixtureCommand } = await import("./commerce-fixture-qualification.js");
     const command = qualifiedFixtureCommand(input, this.#fixtureEvidence);
+    const attempt = this.recoveryAttempts.begin(input.step, command);
     const { scanFsmReceipt, verifyFsmReceipt } = await import("./commerce-journey-receipts.js");
     return this.call({ operationId: command.operationId, actor: command.actor, action: command.action, body: command.body }, {
       scan: scanFsmReceipt,
+      dispatched: attempt.dispatch,
       proof: (body) => {
         const proof = Object.freeze(verifyFsmReceipt(body, input.step, command.action, command.body, command.expectation));
+        attempt.confirmed(body);
         this.#fixtureEvidence.set(input, proof);
         return proof;
       },
     }) as Promise<JourneyProof>;
   }
 
-  private async call(input: LocalCallInput, fsm?: { scan: (body: unknown) => void; proof: (body: unknown) => JourneyProof }): Promise<unknown> {
+  private async call(input: LocalCallInput, fsm?: { scan: (body: unknown) => void; dispatched: (trace: string) => void; proof: (body: unknown) => JourneyProof }): Promise<unknown> {
     const envelope = structuredClone(buildLocalCallEnvelope(input));
-    const core = COMMAND_SCHEMAS[envelope.action as CommandName].required?.includes("domain");
+    const core = isHttpLocalCallAction(envelope.action);
     if (!fsm && !core) {
       throw new ProtocolError("FSM commands require the commerce journey receipt verifier.", "FSM_VERIFIER_REQUIRED");
     }
@@ -543,7 +549,7 @@ export class HttpProtocolAdapter implements CommerceProtocol {
         "content-type": "application/json",
       },
       body: JSON.stringify(envelope),
-    });
+    }, { dispatched: fsm?.dispatched });
     try {
       enforceRemotePayloadGuards(parsed.body, fsm !== undefined);
       fsm?.scan(parsed.body);
@@ -608,6 +614,10 @@ export class HttpProtocolAdapter implements CommerceProtocol {
   private async exchange(
     url: string,
     init: RequestInit,
+    { dispatched, send = this.fetchImpl ?? globalFetch }: {
+      dispatched?: (trace: string) => void;
+      send?: (url: string, init: RequestInit) => Promise<Response>;
+    } = {},
   ): Promise<{ ok: boolean; status: number; body: unknown; trace: { requestId: string; correlationId: string } }> {
     assertSingleAttempt(1);
     const trace = { requestId: newTraceId(), correlationId: newTraceId() };
@@ -629,8 +639,9 @@ export class HttpProtocolAdapter implements CommerceProtocol {
     });
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
+      dispatched?.(trace.requestId);
       return await Promise.race([
-        this.exchangeOnce(url, { ...init, headers, redirect: "manual", signal: controller.signal }, trace),
+        this.exchangeOnce(url, { ...init, headers, redirect: "manual", signal: controller.signal }, trace, send),
         aborted,
       ]);
     } catch (error) {
@@ -651,10 +662,11 @@ export class HttpProtocolAdapter implements CommerceProtocol {
     url: string,
     init: RequestInit,
     trace: { requestId: string; correlationId: string },
+    send: (url: string, init: RequestInit) => Promise<Response>,
   ): Promise<{ ok: boolean; status: number; body: unknown; trace: { requestId: string; correlationId: string } }> {
     let response: Response;
     try {
-      response = await this.fetchImpl(url, init);
+      response = await send(url, init);
     } catch {
       throw new ProtocolError("Integration gate is unavailable.", "GATE_UNAVAILABLE", trace);
     }
@@ -793,7 +805,7 @@ function assertProbeBody(path: "/health" | "/ready", body: unknown): Record<stri
     throw new ProtocolError("Integration gate probe claims production readiness.", "PRODUCTION_ENDPOINT");
   }
   if (
-    body.liveHttpServer !== OPENAPI_INTEGRATION_GATE_PIN.liveHttpServerMode ||
+    body.liveHttpServer !== OPENAPI_INTEGRATION_GATE_DISPLAY.liveHttpServerMode ||
     body.role !== "integration-gate" ||
     typeof body.localFileJournal !== "boolean"
   ) {
@@ -815,7 +827,7 @@ function assertProbeBody(path: "/health" | "/ready", body: unknown): Record<stri
     body.status !== "ready" ||
     body.liveMoney !== false ||
     body.durable !== false ||
-    body.commandCount !== PINNED_ACTIONS.length ||
+    body.commandCount !== OPENAPI_INTEGRATION_GATE_DISPLAY.commandCount ||
     body.domain !== PINNED_PROTOCOL_DOMAIN
   ) {
     throw new ProtocolError("Integration gate readiness does not match the published catalogue.", "GATE_STATUS");

@@ -1,11 +1,7 @@
 import { computeBuildIdentity } from "./build-identity";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { localeCopyTemplates } from "./build-locale-copy";
-
-const appDir = path.dirname(fileURLToPath(import.meta.url));
 
 // Explicit locale-data groups share repeated sentences without claiming their dependencies.
 const displayCopyGroups: [string, string[]][] = [
@@ -134,8 +130,6 @@ export default defineConfig({
         // without pulling its dependencies (or either screen) into the entry bundle.
         onlyExplicitManualChunks: true,
         manualChunks(id) {
-          if (id.includes("/protocol-adapter/vendor/kix-sdk-0/") && id.endsWith("?raw")) return "kix-sdk0-bytes";
-          if (/\/protocol-adapter\/src\/(openapi-contract-pin|integration-gate-pin)\.ts$/.test(id) || /\/vendor\/kix-protocol\..*\.json\?raw$/.test(id)) return "kix-openapi-pins";
           if (/\/protocol-adapter\/src\/contract-fixtures\.ts$/.test(id)) return "kix-fixture-catalogue";
           if (/\/protocol-adapter\/src\/(operational-qualification|operational-qualification-controller|platform-release|cross-surface-journeys)\.ts$/.test(id)) return "kix-review-cases";
           if (/\/protocol-adapter\/src\/(finance-operations|tenant-permissions|delegated-assistant|merchant-operations)\.ts$/.test(id)) return "kix-operations-cases";
@@ -184,11 +178,6 @@ export default defineConfig({
           if (copy) return displayCopyGroups.find(([, files]) => files.includes(copy))?.[0];
         },
       },
-    },
-  },
-  resolve: {
-    alias: {
-      "@kix/protocol-adapter": path.resolve(appDir, "../../packages/protocol-adapter/src/index.ts"),
     },
   },
   server: {

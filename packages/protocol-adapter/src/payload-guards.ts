@@ -1,4 +1,4 @@
-import { isPinnedAction, PINNED_PROTOCOL_DOMAIN } from "./openapi-contract-pin.js";
+import { isFixtureAction as isPinnedAction, PINNED_PROTOCOL_DOMAIN } from "./pin-display.js";
 import { isRecord } from "./record.js";
 import { SURFACES } from "./surfaces.js";
 import {

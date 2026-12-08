@@ -201,11 +201,10 @@ function verifyRelationships(value: Record<string, unknown>, action: Command, ma
 }
 
 /** A duplicate proves no new fact for a first-attempt operation. */
-export function verifyFsmReceipt(
-  value: unknown, step: FixtureStep, action: Command, body: Record<string, unknown>,
-  expectation: JourneyProof | string,
-): JourneyProof {
-  if (!isRecord(value) || value.duplicate !== false || typeof expectation === "string") invalid();
+export function verifyFirstFsmReceipt(
+  value: unknown, action: Command, body: Record<string, unknown>,
+): asserts value is Record<string, unknown> {
+  if (!isRecord(value) || value.duplicate !== false) invalid();
   const split = action.indexOf("_");
   const machine = action.slice(0, split) as Machine;
   const [subject, extra] = FSM_COMMANDS[action];
@@ -224,10 +223,18 @@ export function verifyFsmReceipt(
   };
   if (subject === "subject_id") agree(value.logical_time_ms, body.now_ms);
   else agree(valueAt(value, identity[subject]), body[subject]);
+  verifyRelationships(value, action, machine, body);
+}
+
+export function verifyFsmReceipt(
+  value: unknown, step: FixtureStep, action: Command, body: Record<string, unknown>,
+  expectation: JourneyProof | string,
+): JourneyProof {
+  if (typeof expectation === "string") invalid();
+  verifyFirstFsmReceipt(value, action, body);
   for (const [field, path] of Object.entries(expectation)) {
     if (valueAt(value, field) !== path) invalid();
   }
-  verifyRelationships(value, action, machine, body);
   return Object.fromEntries(proofPaths(step, expectation).map((path) => {
     const observed = valueAt(value, path);
     if (!stringOrScalar(observed)) invalid();

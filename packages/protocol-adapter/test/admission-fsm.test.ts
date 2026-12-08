@@ -122,10 +122,10 @@ describe("admission desk labels", () => {
     expect(ADMISSION_DEPTH_BASELINE.protocolMainSha).toBe("3b6bdd26f61bb828af3781946b63a3a3fa03187b");
     expect(ADMISSION_DEPTH_BASELINE.featureCommit).toBe("38a3d68f714100e385ba9e2b7716ed2e5b890d12");
     expect(OPENAPI_CONTRACT_PIN.openApiFileSha256).toBe(
-      "2248ff67aa0f43cb98bdd492f63b36fce64c53def6a403a97a7987a128b2d2dc",
+      "768aabd8e756d789a20d7b2fb65c20076017eadc8e8dfafe0b9d13ef7ae7f77d",
     );
     expect(OPENAPI_INTEGRATION_GATE_PIN.openApiFileSha256).toBe(
-      "d05beb48c234b924af086b886ce9bb524dc34407ad2e4a57f1e8af84255820f6",
+      "47bd95d249019adfe6cd04ccb52fd751e3279e5fa0fff658f1b8fd1bb66e3dbc",
     );
     expect(OPENAPI_INTEGRATION_GATE_PIN.sourceProtocolContractSha256).toBe(
       "ed827de1a8bfe7c48612473965793dcaab65137e575f862761fd160f77ae4c1e",

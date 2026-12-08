@@ -18,6 +18,7 @@ describe("organizer journey (stub, headless Chrome)", () => {
     const page = await openOrganizer();
     await page.getByLabel("Event id", { exact: true }).fill("evt_org_1");
     await page.getByLabel("Seats").fill("A1,A2");
+    await page.locator("#organizer-quota").fill("1000000000000");
     const panel = page.locator("aside.organizer-panel");
     await press(stepRow(panel, "create_event"), "Send create_event");
     await expectStepStatus(stepRow(panel, "create_event"), "confirmed");
@@ -43,6 +44,21 @@ describe("organizer journey (stub, headless Chrome)", () => {
     expect(await panel.locator("li[data-status='not-sent']").count()).toBe(0);
     await poll(() => panel.locator("li.journey-step[data-status='confirmed']").count(), (count) => count === 0, "no confirmed step");
     await suite.pass(page, "organizer.REJECT");
+    await page.close();
+  });
+
+  it("refuses a quota above the pinned maximum before the stub can issue a receipt", async () => {
+    const page = await openOrganizer();
+    await page.getByLabel("Event id", { exact: true }).fill("evt_org_quota");
+    await page.getByLabel("Seats").fill("A1,A2");
+    await page.locator("#organizer-quota").fill("1000000000001");
+    const panel = page.locator("aside.organizer-panel");
+    const create = stepRow(panel, "create_event");
+    await press(create, "Send create_event");
+    await expectStepStatus(create, "not-sent");
+    await expectText(page, "invitationQuota is above the schema maximum");
+    expect(await panel.locator("li.journey-step[data-status='confirmed']").count()).toBe(0);
+    await suite.pass(page, "organizer.quota-schema");
     await page.close();
   });
 

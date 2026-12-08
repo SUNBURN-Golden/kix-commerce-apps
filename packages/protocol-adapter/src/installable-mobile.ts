@@ -6,7 +6,7 @@ import {
   checkDiscoveryReadTuple,
   type DiscoveryReadTuple,
 } from "./discovery-read.js";
-import { type PinnedAction } from "./openapi-contract-pin.js";
+import type { PinnedAction } from "./openapi-contract-pin.js";
 
 /**
  * Synthetic installable-mobile shell source for the mobile install, session

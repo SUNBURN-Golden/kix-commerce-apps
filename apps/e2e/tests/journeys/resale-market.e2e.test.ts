@@ -403,8 +403,17 @@ describe("pinned resale market fixture", () => {
       expect(await panel.locator('[data-market-fact="listed"]').innerText()).toBe("LISTED");
       expect(await panel.locator('[data-market-fact="paid"]').innerText()).toBe(branch === "purchase" ? "PAYMENT_NOTED" : "NO_EVIDENCE");
       expect(await panel.locator('[data-market-fact="settled"]').innerText()).toBe("NO_EVIDENCE");
-      await panel.getByText(locale === "en" ? "Protocol read availability" : "프로토콜 조회 가능 여부", { exact: true }).last().click();
-      await panel.getByText(/NOT_BOUND · get_settlement/).waitFor();
+      await panel.getByText(locale === "en" ? "Resale fixture reads" : "재판매 fixture 조회", { exact: true }).click();
+      await panel.getByRole("button", { name: "get_listing", exact: true }).click();
+      await panel.getByText(new RegExp(`FIXTURE_ONLY · list-1 · ${branch === "purchase" ? "TRANSFERRED" : "CANCELLED"} · settlement_id null · UNBOUND`)).waitFor();
+      await panel.getByRole("button", { name: "get_settlement", exact: true }).click();
+      await panel.getByText("404 · NOT_FOUND", { exact: true }).waitFor();
+      if (branch === "purchase") {
+        await panel.getByRole("button", { name: "get_operation_recovery", exact: true }).click();
+        await panel.getByText("CUT_AVAILABLE", { exact: true }).waitFor();
+        await panel.getByRole("button", { name: locale === "en" ? "Read receipt through this cut" : "이 워터마크까지 영수증 조회" }).click();
+        await panel.getByText("ACCEPTED", { exact: true }).waitFor();
+      }
       expect(await panel.innerText()).toContain(locale === "en" ? "requester-borne (B5)" : "요청자 부담 (B5)");
       await suite.pass(page, `resale.fixture.${branch}.${locale}`);
     } finally { await page.close(); }
@@ -438,7 +447,11 @@ describe("pinned resale market fixture", () => {
       await page.locator('[data-connectivity-state="offline"]').waitFor();
       await suite.session().context.setOffline(false);
       await page.locator('[data-connectivity-state="local"]').waitFor();
-      await panel.getByText("Protocol read availability", { exact: true }).first().click();
+      await panel.getByText("Resale fixture reads", { exact: true }).click();
+      await panel.getByRole("button", { name: "get_operation_recovery", exact: true }).click();
+      const recovery = panel.getByRole("status").filter({ hasText: "Retry authority: none." });
+      await recovery.waitFor();
+      expect(await recovery.innerText()).toContain("FIXTURE_ONLY · UNKNOWN");
       expect(await panel.locator("[data-market-step]").isDisabled()).toBe(true);
       expect(await page.evaluate(() => window.__kixResaleJourney!.sends)).toBe(0);
       await suite.quiet(page, "tab history and reconnection send no replacement");
