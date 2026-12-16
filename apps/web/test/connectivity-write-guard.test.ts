@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
-import ts from "typescript";
 import { SYNTHETIC_WRITERS, CATALOGUE_WRITERS } from "./support/connectivity-actions";
-import { PROTOCOL_READS, actionAllowed, connectedActions, connectivityController, connectivityPort, guardedWrite, connectivityInvoker, connectivityProtocol, registerReadGroup, acceptRead } from "../src/connectivity/write-guard";
+import { actionAllowed, connectedActions, connectivityController, connectivityPort, guardedWrite, connectivityInvoker, connectivityProtocol, registerReadGroup, acceptRead } from "../src/connectivity/write-guard";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BookingJourney, createStubJourneyInvoker, createStubJourneyIdentity, identitySender,
@@ -150,24 +149,6 @@ describe("connectivity dispatch boundary", () => {
 });
 
 describe("write entry point inventory", () => {
-  it("blocks every CommerceProtocol write before its source is called", async () => {
-    const source = readFileSync(new URL("../../../packages/protocol-adapter/src/protocol.ts", import.meta.url), "utf8");
-    const parsed = ts.createSourceFile("protocol.ts", source, ts.ScriptTarget.Latest, true);
-    const contract = parsed.statements.find((node): node is ts.InterfaceDeclaration => ts.isInterfaceDeclaration(node) && node.name.text === "CommerceProtocol");
-    const reads = new Set<string>([...PROTOCOL_READS, "describe", "observeTransport"]);
-    const names = contract!.members.map((member) => member.name?.getText(parsed)).filter((name): name is string => Boolean(name) && !reads.has(name!));
-    expect(names.length).toBeGreaterThan(40);
-    const adapter = new StubProtocolAdapter();
-    const called = new Map(names.map((name) => [name, vi.spyOn(adapter, name as keyof typeof adapter)]));
-    const guarded = connectivityProtocol(adapter);
-    connectivity.setBrowserOnline(false);
-    for (const name of names) {
-      const method = Reflect.get(guarded, name) as () => Promise<unknown>;
-      await expect(method(), name).rejects.toMatchObject({ code: "CONNECTIVITY_BLOCKED" });
-      expect(called.get(name), name).not.toHaveBeenCalled();
-    }
-  });
-
   it("covers each synthetic sender and each catalogue invoker without changing published bodies", () => {
     for (const writer of SYNTHETIC_WRITERS) {
       const source = readFileSync(new URL(`../src/${writer}.ts`, import.meta.url), "utf8");

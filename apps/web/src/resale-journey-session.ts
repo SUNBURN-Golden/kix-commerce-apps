@@ -1,3 +1,4 @@
+import { connectedHandler, fixtureStale } from "./connectivity/write-guard";
 import { canCancelBefore, ResaleJourney } from "../../../packages/protocol-adapter/src/resale-journey";
 import { MARKET_STEPS, type MarketStep } from "../../../packages/protocol-adapter/src/resale-journey-fixture";
 import type { CommerceJourneyPort } from "../../../packages/protocol-adapter/src/commerce-journey-command";
@@ -43,7 +44,8 @@ export class MarketJourneySession {
   get history() { return this.savedHistory; }
   private ownedIntent: ReturnType<typeof persistOwnedIntent> | undefined;
   readonly journey: ResaleJourney;
-  constructor(port: CommerceJourneyPort, store: SessionStorePort | null, readonly mode: Mode) {
+  get stale() { return fixtureStale(this.port); }
+  constructor(private readonly port: CommerceJourneyPort, store: SessionStorePort | null, readonly mode: Mode) {
     const key = `kix-resale-intent:${mode}`;
     this.savedHistory = readIntent(store, key, mode);
     this.journey = new ResaleJourney({ advanceCommerceJourney: async call => {
@@ -70,7 +72,7 @@ export class MarketJourneySession {
     });
   }
   async run(step: MarketStep) {
-    if (this.history || this.mode === "integration-http") return;
+    if (!connectedHandler() || this.stale || this.history || this.mode === "integration-http") return;
     const answer = this.journey.run(step);
     const owned = this.ownedIntent;
     this.ownedIntent = undefined;

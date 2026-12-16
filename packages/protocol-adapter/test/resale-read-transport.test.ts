@@ -12,6 +12,7 @@ import { PRODUCT_RESALE_READS, type ResaleReadRequest, type ResaleReadWatermark 
 import { RESALE_READ_PATHS } from "../src/resale-read-paths.js";
 import { STUB_RESALE_REQUEST_SCHEMAS } from "../src/resale-read-stub.js";
 import { dispatchResaleRead, ResaleRecoveryAttempts, verifyResaleReadGrant } from "../src/resale-read-transport.node.js";
+import { marketPreview } from "../src/resale-journey-fixture.js";
 import { journeyFor } from "./support/commerce-journey.js";
 import { fixtureJourney, through } from "./support/resale-journey.js";
 
@@ -409,6 +410,48 @@ describe("resale read qualification and exchange", () => {
         kind: "FIXTURE_ONLY", observation: { status: "UNKNOWN", retry_granted: false },
       });
     }
+  });
+
+  it("refuses the oldest cursor after 129 distinct viewers without changing the listing cut", async () => {
+    const adapter = new StubProtocolAdapter();
+    await through(fixtureJourney(adapter), "market-list");
+    const booking = journeyFor("resale", adapter);
+    while (booking.state().confirmed !== "list-A") {
+      const next = booking.state().next;
+      if (!next) throw new Error("Missing listing step");
+      expect(await booking.run(next)).toMatchObject({ kind: "CONFIRMED" });
+    }
+    const page = (actor: string, cursor?: string) => adapter.readResale({
+      query: "list_open_listings", input: { actor, limit: 1, ...(cursor ? { cursor } : {}) },
+    });
+    const first = await page("viewer");
+    if (first.kind !== "FIXTURE_ONLY" || !first.observation.body.next_cursor) throw new Error("Expected two listings");
+    const preview = marketPreview("market-list");
+    expect(preview.action).toBe("resale_list_resale");
+    expect(preview.fields).toContainEqual(["listing_id", first.observation.body.entries[0].listing_id]);
+    const cursor = first.observation.body.next_cursor;
+    await expect(page("viewer", cursor)).resolves.toMatchObject({ observation: { body: { truncated: false } } });
+    // main (#152) retains 128 stub cursors; the oldest is evicted by the 129th distinct viewer.
+    for (let i = 0; i < 128; i++) await page(`other-${i}`);
+    await expect(page("viewer", cursor)).resolves.toMatchObject({ kind: "REFUSED", error: "READ_CURSOR_REFUSED" });
+  });
+
+  it("returns UNKNOWN for an evicted cut even while the receipt remains available", async () => {
+    const adapter = new StubProtocolAdapter();
+    const query = "get_operation_recovery";
+    const selector = { actor: FIXTURE_ACTOR, operation_id: "tick-0",
+      subject: { action: "resale_set_clock", field: "subject_id", id: "clock" } };
+    const tick = async (index: number) => {
+      await adapter.advanceCommerceJourney({ step: "resale-clock", operationId: `tick-${index}`, idempotencyKey: `key-${index}`, links: {} });
+      const cut = await adapter.readResale({ query, input: { ...selector, request_cut: true } });
+      if (cut.kind !== "FIXTURE_ONLY" || !("body" in cut.observation)) throw new Error("Missing cut");
+      return cut.observation.accepted_through;
+    };
+    const through = await tick(0);
+    for (let i = 1; i <= 64; i++) await tick(i);
+    await expect(adapter.readResale({ query, input: { ...selector, through } })).resolves.toMatchObject({
+      observation: { status: "UNKNOWN", retry_granted: false },
+    });
   });
 
   it("evicts the oldest stub recovery receipt after 129 accepted writes", async () => {

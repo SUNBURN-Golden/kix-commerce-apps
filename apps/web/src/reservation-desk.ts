@@ -1,6 +1,6 @@
 import { messages as sourceCopy } from "./i18n/messages/reservation-desk";
 import { connectedHandler } from "./connectivity/write-guard";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ProtocolError, type ReservationCaseView } from "@kix/protocol-adapter";
 import { protocol } from "./connectivity/desk-protocol";
 import type { ReservationDeskCommand } from "./pages/ReservationPanel";
@@ -30,7 +30,9 @@ export function useReservationDesk(eventId: string) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
-  const refresh = useCallback(async () => {
+  const box = useRef({ generation: 0, sending: false }).current;
+  const refresh = useCallback(async (generation: number) => {
+    const current = () => generation === box.generation;
     const trimmed = eventId.trim();
     if (!trimmed) {
       setView(null);
@@ -40,8 +42,10 @@ export function useReservationDesk(eventId: string) {
     const ids = reservationIds(trimmed);
     try {
       await protocol.viewReservationShow(ids.showId);
+      if (!current()) return;
       setShowRegistered(true);
     } catch (reason) {
+      if (!current()) return;
       if (reason instanceof ProtocolError && reason.code === "UNKNOWN_SHOW") {
         setShowRegistered(false);
       } else {
@@ -49,33 +53,35 @@ export function useReservationDesk(eventId: string) {
       }
     }
     try {
-      setView(await protocol.viewReservation(ids.reservationId));
+      const next = await protocol.viewReservation(ids.reservationId);
+      if (current()) setView(next);
     } catch (reason) {
+      if (!current()) return;
       if (reason instanceof ProtocolError && reason.code === "UNKNOWN_RESERVATION") {
         setView(null);
         return;
       }
       throw reason;
     }
-  }, [eventId]);
+  }, [eventId, box]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useLayoutEffect(() => {
+    const generation = ++box.generation;
+    box.sending = false;
+    setPending(false);
+    setView(null);
+    setShowRegistered(false);
     setError(null);
-    refresh().catch((reason: unknown) => {
-      if (!cancelled) {
-        setError(message(reason));
-      }
+    refresh(generation).catch((reason: unknown) => {
+      if (generation === box.generation) setError(message(reason));
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [refresh]);
+    return () => { box.generation++; };
+  }, [refresh, box]);
 
   async function run(command: ReservationDeskCommand) {
     if (!connectedHandler()) return;
     const trimmed = eventId.trim();
-    if (!trimmed || pending) {
+    if (!trimmed || box.sending) {
       return;
     }
     const attempt = claimCurrentDeskAttempt(trimmed, readAttempt, writeAttempt);
@@ -85,6 +91,9 @@ export function useReservationDesk(eventId: string) {
     }
     const ids = reservationIds(trimmed);
     const idempotencyKey = `desk-${command}:${ids.reservationId}:${attempt}`;
+    // Invalidate any initial read still pending for this selection.
+    const generation = ++box.generation;
+    box.sending = true;
     setPending(true);
     setError(null);
     try {
@@ -169,17 +178,21 @@ export function useReservationDesk(eventId: string) {
         // A second reconcile checks the case again instead of replaying this receipt.
         writeAttempt(trimmed, nextDeskAttempt(readAttempt(trimmed)));
       }
-      await refresh();
+      if (generation === box.generation) await refresh(generation);
     } catch (reason) {
       writeAttempt(trimmed, nextDeskAttempt(readAttempt(trimmed)));
+      if (generation !== box.generation) return;
       setError(message(reason));
       try {
-        await refresh();
+        await refresh(generation);
       } catch {
         // The command error stays on the panel.
       }
     } finally {
-      setPending(false);
+      if (generation === box.generation) {
+        box.sending = false;
+        setPending(false);
+      }
     }
   }
 

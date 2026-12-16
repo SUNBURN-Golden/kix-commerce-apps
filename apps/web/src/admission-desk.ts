@@ -1,6 +1,6 @@
 import { messages as sourceCopy } from "./i18n/messages/admission-desk";
 import { connectedHandler } from "./connectivity/write-guard";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { type AdmissionPresentation } from "@kix/protocol-adapter";
 import { protocol } from "./connectivity/desk-protocol";
 import type { AdmissionDeskCommand } from "./pages/AdmissionCredentialPanel";
@@ -18,39 +18,39 @@ export function useAdmissionDesk(eventId: string, gateId: string) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
-  const refresh = useCallback(async () => {
+  const box = useRef({ generation: 0, sending: false }).current;
+  const refresh = useCallback(async (generation: number) => {
+    const current = () => generation === box.generation;
     const trimmed = eventId.trim();
     if (!trimmed) {
       setPresentation(null);
       return;
     }
     const ids = reservationIds(trimmed);
-    setPresentation(
-      await protocol.presentAdmission({
-        rightId: ids.issuanceId,
-        version: DESK_VERSION,
-        holderRole: DESK_HOLDER,
-      }),
-    );
-  }, [eventId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    refresh().catch((reason: unknown) => {
-      if (!cancelled) {
-        setError(message(reason));
-      }
+    const next = await protocol.presentAdmission({
+      rightId: ids.issuanceId,
+      version: DESK_VERSION,
+      holderRole: DESK_HOLDER,
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [refresh]);
+    if (current()) setPresentation(next);
+  }, [eventId, box]);
+
+  useLayoutEffect(() => {
+    const generation = ++box.generation;
+    box.sending = false;
+    setPending(false);
+    setPresentation(null);
+    setError(null);
+    refresh(generation).catch((reason: unknown) => {
+      if (generation === box.generation) setError(message(reason));
+    });
+    return () => { box.generation++; };
+  }, [refresh, box]);
 
   async function run(command: AdmissionDeskCommand) {
     if (!connectedHandler()) return;
     const trimmed = eventId.trim();
-    if (!trimmed || pending) {
+    if (!trimmed || box.sending) {
       return;
     }
     const attempt = claimCurrentDeskAttempt(trimmed, readAttempt, writeAttempt);
@@ -61,6 +61,9 @@ export function useAdmissionDesk(eventId: string, gateId: string) {
     const ids = reservationIds(trimmed);
     const idempotencyKey = `desk-admission-${command}:${ids.issuanceId}:${attempt}`;
     const gateRole = gateId.trim() || "gate-main";
+    // Invalidate any initial read still pending for this selection.
+    const generation = ++box.generation;
+    box.sending = true;
     setPending(true);
     setError(null);
     try {
@@ -108,17 +111,21 @@ export function useAdmissionDesk(eventId: string, gateId: string) {
         // A second reconcile checks the case again instead of replaying this receipt.
         writeAttempt(trimmed, nextDeskAttempt(readAttempt(trimmed)));
       }
-      await refresh();
+      if (generation === box.generation) await refresh(generation);
     } catch (reason) {
       writeAttempt(trimmed, nextDeskAttempt(readAttempt(trimmed)));
+      if (generation !== box.generation) return;
       setError(message(reason));
       try {
-        await refresh();
+        await refresh(generation);
       } catch {
         // The command error stays on the panel.
       }
     } finally {
-      setPending(false);
+      if (generation === box.generation) {
+        box.sending = false;
+        setPending(false);
+      }
     }
   }
 

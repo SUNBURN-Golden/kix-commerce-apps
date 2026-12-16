@@ -8,7 +8,7 @@ import { MARKET_CLAIMS, createMockResaleMarket, resaleMarketPortFor } from "../.
 import { ResaleMarketController } from "../../../packages/protocol-adapter/src/resale-market-controller";
 import { PriceChart, ProductPanels } from "../src/pages/ResaleMarketPanels";
 import { LocaleContext, stateFor } from "../src/i18n/locale-context";
-import { connectivityController, connectivityPort, actionAllowed } from "../src/connectivity/write-guard";
+import { connectivityProtocol, connectivityController, connectivityPort, actionAllowed } from "../src/connectivity/write-guard";
 import { connectivity } from "../src/connectivity/store";
 function panels(c: ResaleMarketController, locale: "en" | "ko" = "en") {
   const detail = c.detail(); if (!detail) throw new Error("fixture");
@@ -317,6 +317,32 @@ describe("pinned fixture on the market", () => {
     } finally {
       reader.mockRestore();
     }
+  });
+
+  it.each(["market-list", "market-hold", "market-pay"] as const)("reads lost %s evidence after reconnect without replay", async step => {
+    const adapter = new StubProtocolAdapter();
+    const advance = adapter.advanceCommerceJourney.bind(adapter);
+    const send = vi.spyOn(adapter, "advanceCommerceJourney").mockImplementation(async input => {
+      const proof = await advance(input);
+      if (input.step === step) {
+        connectivity.setBrowserOnline(false);
+        connectivity.setBrowserOnline(true);
+      }
+      return proof;
+    });
+    const port = connectivityProtocol(adapter);
+    vi.spyOn(marketReads, "readMarketFixture").mockImplementation(port.readResale.bind(port));
+    const session = new MarketJourneySession(port, sessionStorage, "stub");
+    for (const prior of MARKET_STEPS.slice(0, MARKET_STEPS.indexOf(step))) await session.run(prior);
+    const { container } = await renderDom(<ResaleJourneyPanel session={session} />);
+    await click(element(container, `[data-market-step="${step}"]`));
+    await click(element(container, "[data-market-send]"));
+    expect(container.textContent).toContain("UNKNOWN");
+    await click(button(container, "get_operation_recovery"));
+    await click(button(container, "Read receipt through this cut"));
+    expect(container.textContent).toContain("ACCEPTED");
+    expect(session.journey.state()).toMatchObject({ fenced: true, last: { kind: "UNKNOWN" } });
+    expect(send.mock.calls.filter(([input]) => input.step === step)).toHaveLength(1);
   });
 
   it("isolates pending acceptance on departure, re-entry, reconnect and reload", async () => {

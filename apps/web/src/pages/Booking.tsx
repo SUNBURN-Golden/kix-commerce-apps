@@ -1,3 +1,4 @@
+import { admissionLink } from "../admission-link";
 import { lazy, Suspense } from "react";
 import { formatWhen } from "../format";
 import { messages as mergedCopy } from "../i18n/messages/merged-surfaces";
@@ -47,6 +48,7 @@ function BookingEventPage({ eventId, store }: { eventId: string; store: BookingC
   const journey = useJourneyDesk(eventId);
   const refundDesk = useRefundReturnDesk(eventId);
 
+  const retry = readError && <button type="button" onClick={() => void store.refresh(eventId)}>{t("desk.booking.refresh")}</button>;
   if (!performance) {
     const loading = readState === "idle" || readState === "loading";
     return (
@@ -54,6 +56,7 @@ function BookingEventPage({ eventId, store }: { eventId: string; store: BookingC
         <AsyncState kind={loading ? "loading" : readError ? "error" : "empty"} label={t("merge.booking")}>
           <p>{loading ? t("desk.performance.singleLoading") : readError ? deskText(t, readError) : t("desk.performance.missing")}</p>
         </AsyncState>
+        {retry}
         {loading ? null : <p className="muted">{t("desk.performance.requested")} <SafeText value={eventId} /></p>}
         <JourneyPanel variant="booking" model={journey} />
         <RefundReturnPanel live={refundDesk} variant="booking" />
@@ -79,12 +82,13 @@ function BookingEventPage({ eventId, store }: { eventId: string; store: BookingC
           <StatusMark kind="loading" /> {t("desk.booking.oneAttempt")}</p>
       ) : null}
       {readError ? <AsyncState kind="error" label={t("merge.booking")}><p>{deskText(t, readError)}</p></AsyncState> : null}
+      {retry}
       {error ? (
         <AsyncState id="booking-error" kind="error" label={t("merge.booking")}><p>{deskText(t, error)}</p></AsyncState>
       ) : null}
       {booking ? (
         <article className="ticket">
-          <p className="eyebrow">{t("desk.booking.confirmed")}</p>
+          <p className="eyebrow">{booking.status === "transferred" ? t("desk.booking.transferred") : t("desk.booking.confirmed")}</p>
           <h3>{deskText(t, performance.title)}</h3>
           <dl>
             <div>
@@ -105,17 +109,17 @@ function BookingEventPage({ eventId, store }: { eventId: string; store: BookingC
             </div>
           </dl>
           <p className="muted">{t("desk.booking.surfaces")} {deskText(t, booking.surfaces.join(", "))}</p>
-          <div className="row-actions">
+          {booking.status === "confirmed" && <div className="row-actions">
             <Link
               className="button"
-              to={`/admission?rightsRef=${encodeURIComponent(booking.rightsRef)}&eventId=${encodeURIComponent(booking.eventId)}`}
+              to={admissionLink(booking)}
             >
               {t("desk.booking.check")}
             </Link>
             <Link className="ghost button" to={`/resale?bookingId=${encodeURIComponent(booking.bookingId)}`}>
               {t("desk.booking.resale")}
             </Link>
-          </div>
+          </div>}
         </article>
       ) : (
         <ValidatedForm key={eventId} id="booking-form" busy={pending} fields={[field("booking-quantity", "validation.label.quantity", { kind: "bookingQuantity" })]}

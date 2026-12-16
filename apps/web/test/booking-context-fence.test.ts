@@ -15,6 +15,7 @@ const hold = (eventId = "A"): Hold => ({ holdId: `hold-${eventId}`, eventId, qua
 const booking = (eventId = "A"): Booking => ({ eventId, bookingId: `booking-${eventId}`, quantity: 2, rightsRef: `right-${eventId}`, payment: "simulated-no-funds", status: "confirmed", surfaces: [] });
 function fixture() {
   const port = {
+    getBooking: vi.fn(async () => booking()),
     listPerformances: vi.fn(async () => rows), placeHold: vi.fn(async ({ eventId }: { eventId: string; quantity: number }) => hold(eventId)),
     releaseHold: vi.fn(async (_id: string) => {}), confirmBooking: vi.fn(async (_id: string) => booking()),
   };
@@ -82,6 +83,20 @@ describe("booking event ownership", () => {
     refresh.reject(new Error("catalogue fault")); await done;
     expect(store.getSnapshot("B")).toBe(b);
     expect(store.getSnapshot("A")).toMatchObject({ pending: null, readState: "error", readError: expect.any(String), writeError: null, hold: kind === "hold" ? hold() : null, booking: kind === "confirm" ? booking() : null });
+  });
+
+  it("coalesces explicit recovery reads without repeating a write", async () => {
+    const { store, port } = fixture();
+    port.listPerformances.mockRejectedValueOnce(new Error("offline"));
+    await store.load("A");
+    expect(store.getSnapshot("A").readState).toBe("error");
+    const retry = store.refresh("A");
+    expect(store.refresh("A")).toBe(retry);
+    await retry;
+    expect(store.getSnapshot("A").readState).toBe("ready");
+    expect(port.listPerformances).toHaveBeenCalledTimes(2);
+    expect(port.placeHold).not.toHaveBeenCalled();
+    expect(port.confirmBooking).not.toHaveBeenCalled();
   });
 
   it("coalesces initial reads, retains settled ready/empty/error reads, and isolates out-of-order event results", async () => {

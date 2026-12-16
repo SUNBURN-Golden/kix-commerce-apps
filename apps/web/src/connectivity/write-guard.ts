@@ -160,10 +160,17 @@ export function connectivityController<T extends object>(controller: T, port: ob
 }
 
 /** Explicit read inventory: the independent interface-inventory test rejects an unguarded new write. */
-export const PROTOCOL_READS = ["listPerformances", "getBooking", "listResale", "settlementPreview", "viewSettlement", "viewReservation", "viewReservationShow", "presentAdmission", "viewResaleCase", "viewResaleRight", "viewResalePresentation", "viewCredit"] as const;
+export const PROTOCOL_READS = ["readResale", "listPerformances", "getBooking", "listResale", "settlementPreview", "viewSettlement", "viewReservation", "viewReservationShow", "presentAdmission", "viewResaleCase", "viewResaleRight", "viewResalePresentation", "viewCredit"] as const satisfies readonly (keyof CommerceProtocol)[];
 const reads = new Set<string>(PROTOCOL_READS);
+// No bound read proves the current commerce fixture state after an epoch change.
+const fixtureEpoch = new WeakMap<object, number>();
+export function fixtureStale(protocol: object) {
+  const epoch = fixtureEpoch.get(protocol);
+  return epoch !== undefined && epoch !== connectivity.getSnapshot().epoch;
+}
 const wrapped = new WeakMap<CommerceProtocol, CommerceProtocol>();
 function family(method: string): string {
+  if (method === "readResale") return "resale-fixture";
   if (method === "advanceCommerceJourney") return "commerce-journey";
   return /Settlement/.test(method) ? "settlement" : /Reservation/.test(method) ? "reservation"
     : /Admission/.test(method) ? "admission" : /Resale/.test(method) ? "resale" : /Credit/.test(method) ? "credit" : "booking";
@@ -178,6 +185,7 @@ export function connectivityProtocol(protocol: CommerceProtocol): CommerceProtoc
   // Epoch comparison invalidates prior reads without listeners or retained callbacks.
   const currentRead = new Map<string, number>();
   const initialEpoch = connectivity.getSnapshot().epoch;
+  fixtureEpoch.set(result, initialEpoch);
   let proto: object | null = protocol;
   const seen = new Set<string>();
   while (proto && proto !== Object.prototype) {
@@ -186,7 +194,7 @@ export function connectivityProtocol(protocol: CommerceProtocol): CommerceProtoc
       seen.add(key);
       if (key === "constructor" || key === "describe" || key === "observeTransport") continue;
       // The existing public desk method prefixes are inventoried by an independent test.
-      if (!(key in protocol) || key.startsWith("_") || !/^(list|get|view|present|settlementPreview|place|release|confirm|check|open|accept|initiate|authorize|capture|commit|fail|cancel|reconcile|reject|advance|register|hold|observe|bind|issue|consume|adopt|close|offer|approve|draw|repay|default)/.test(key)) continue;
+      if (!(key in protocol) || key.startsWith("_") || (!reads.has(key) && !/^(list|get|view|present|settlementPreview|place|release|confirm|check|open|accept|initiate|authorize|capture|commit|fail|cancel|reconcile|reject|advance|register|hold|observe|bind|issue|consume|adopt|close|offer|approve|draw|repay|default)/.test(key))) continue;
       const method: unknown = Reflect.get(protocol, key);
       if (typeof method !== "function") continue;
       const group = family(key);
@@ -200,7 +208,8 @@ export function connectivityProtocol(protocol: CommerceProtocol): CommerceProtoc
             groups.set(group, reader);
           }
           const status = answer && typeof answer === "object" && "state" in answer ? answer.state : null;
-          if (connectivity.accepts(stamp) && status !== "unavailable-server" && status !== "stale" && status !== "unavailable") {
+          const observed = key !== "readResale" || (answer && typeof answer === "object" && "kind" in answer && answer.kind === "FIXTURE_ONLY");
+          if (observed && connectivity.accepts(stamp) && status !== "unavailable-server" && status !== "stale" && status !== "unavailable") {
             currentRead.set(group, stamp.epoch);
             acceptRead(reader, stamp);
           } else if (!reader.stamp) acceptRead(reader, { epoch: -1, online: false });

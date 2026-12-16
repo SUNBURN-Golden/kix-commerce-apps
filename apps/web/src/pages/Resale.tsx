@@ -1,3 +1,6 @@
+import { bookingContextStore } from "../booking-context";
+import { admissionLink } from "../admission-link";
+import { SafeText } from "../safe-text";
 import { messages as deskCopy } from "../i18n/desk-catalogue";
 import { messages as copy0 } from "../i18n/messages/pages--Resale";
 import { messages as copy1 } from "../i18n/messages/resale-desk";
@@ -87,6 +90,7 @@ export function ResalePage() {
     setError(null);
     try {
       const result = await protocol.acceptResale(listingId);
+      void bookingContextStore.transferred(result.booking.eventId, result.listing.bookingId);
       setTransfer(result.booking);
       await refresh();
     } catch (reason) {
@@ -136,7 +140,7 @@ export function ResalePage() {
           <li key={listing.listingId}>
             <article className="row">
               <div>
-                <h3>{deskText(t, listing.askLabel)}</h3>
+                <h3><SafeText value={listing.askLabel} /></h3>
                 <p className="muted">
                   {deskText(t, listing.listingId)} · {deskText(t, listing.status)} {t("desk.resale.rightSuffix")}{" "}{deskText(t, listing.rightsRef)}
                 </p>
@@ -165,7 +169,7 @@ export function ResalePage() {
               <dd>{transfer.rightsRef}</dd>
             </div>
           </dl>
-          <Link className="button" to={`/admission?rightsRef=${encodeURIComponent(transfer.rightsRef)}`}>
+          <Link className="button" to={admissionLink(transfer)}>
             {t("desk.resale.check")}</Link>
         </article>
       ) : null}
