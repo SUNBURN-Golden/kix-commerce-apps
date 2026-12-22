@@ -186,7 +186,7 @@ function validSettlementCommit(settlement: Record<string, unknown>): boolean {
 function cutCoversSubject(watermark: ResaleReadWatermark, view: Record<string, unknown>): boolean {
   // The subject's journal count is a lower bound. The gate checks the receipt's absolute position.
   const count = view.accepted_entries;
-  return typeof count === "number" && count > 0 && count <= watermark.journal_entries;
+  return typeof count === "number" && Number.isSafeInteger(count) && count > 0 && count <= watermark.journal_entries;
 }
 
 function transferFitsCut(watermark: ResaleReadWatermark, listing: Record<string, unknown>, transferId: string, time: number): boolean {
@@ -272,7 +272,7 @@ function matchesPoint(request: Exclude<ResaleReadRequest<FixtureResaleRead>, { q
 
   switch (request.query) {
     case "get_listing":
-      return body.listing_id === request.input.listing_id && validListingFacts(body) &&
+      return body.listing_id === request.input.listing_id && validListingFacts(body) && cutCoversSubject(watermark, body) &&
         (body.seller_role === request.input.actor || (body.ownership_transferred === true && body.holder_role === request.input.actor));
     case "get_right":
       return isRecord(body.right) && body.right.right_id === request.input.right_id && body.right.holder_role === request.input.actor &&
@@ -294,7 +294,7 @@ function matchesPoint(request: Exclude<ResaleReadRequest<FixtureResaleRead>, { q
         body.entries.every(entry => entry.phase === "LISTED" && entry.expired === false) &&
         body.truncated === (body.next_cursor !== null);
     case "get_settlement":
-      return validSettlementCommit(body) && (body.trade_id === request.input.listing_id ||
+      return validSettlementCommit(body) && cutCoversSubject(watermark, body) && (body.trade_id === request.input.listing_id ||
         (request.input.listing_id === "listing-A" && body.settlement_id === "settle-resale" && body.trade_id === "trade-resale-A"));
   }
 }
