@@ -67,6 +67,28 @@ export const protocol = new Proxy(real, {
         return receipt;
       };
     }
+    if (key === "readResale") {
+      return async (request: Parameters<typeof real.readResale>[0]) => {
+        const probe = window.__kixFixtureRead;
+        if (!probe) return target.readResale(request);
+        probe.count++;
+        await new Promise<void>(resolve => { probe.release = resolve; });
+        const { query } = request;
+        if (probe.mode === "unavailable") throw new Error("SECRET-error");
+        if (probe.mode === "not-bound") return { query, kind: "NOT_BOUND", reason: "SECRET-reason" };
+        if (probe.mode === "refused") return { query, kind: "REFUSED", status: 404, error: "NOT_FOUND", retry_granted: false };
+        if (probe.mode === "page") return { query, kind: "FIXTURE_ONLY", source: "stub", observation: {
+          accepted_through: { source: "resale", journal_entries: 5, token: "SECRET-token", generation: "SECRET-generation" },
+          body: { entries: [{ listing_id: "row", phase: "LISTED" }], truncated: true, next_cursor: "SECRET-cursor" },
+        } };
+        if (probe.mode === "empty" && request.query === "list_open_listings") {
+          if (request.input.cursor !== "SECRET-cursor" || request.input.minimum_watermark?.token !== "SECRET-token" ||
+              request.input.limit !== 20) throw new Error("Wrong continuation");
+          return target.readResale({ query: request.query, input: { actor: request.input.actor, limit: 20 } });
+        }
+        return target.readResale(request);
+      };
+    }
     if (key === "placeHold") {
       return async (input: Parameters<typeof real.placeHold>[0]) => {
         const probe = (window as unknown as { __kixFormDeferred?: { attempts: number; release?: () => void } }).__kixFormDeferred;
