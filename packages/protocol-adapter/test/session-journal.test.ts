@@ -11,7 +11,7 @@ import {
 import { sha256Hex } from "../src/sha256.js";
 import { FakeSessionStore } from "./support/fake-session-store.js";
 
-import { invalidCounterFixtures, journalBlob as blob, journalRecord, MAX_COUNTER as M } from "./support/session-journal-fixtures.js";
+import { duplicateMember, invalidCounterFixtures, journalBlob as blob, journalRecord, MAX_COUNTER as M } from "./support/session-journal-fixtures.js";
 
 const TAG = "0123456789abcdef";
 
@@ -987,4 +987,114 @@ it.each(["scope", "outcome"] as const)("fences a divergent rewrite of a trusted 
   ]);
   expect(journal.scopeBlock("subject-1")).toMatchObject({ reason: "evidence-lost" });
   expect(openSessionJournal(store).records()).toEqual(journal.records());
+});
+
+describe("ambiguous journal JSON", () => {
+  const corrupt = { kind: "evidence-lost", cause: "CORRUPT" };
+  const confirmed = { ...journalRecord, seq: 2, intentRef: "intent-2", outcome: "CONFIRMED", code: null };
+  const valid = blob({ loads: 8, nextSeq: 3 }, [journalRecord, confirmed]);
+  const ambiguous = duplicateMember(valid, "outcome", "UNKNOWN", "out\\u0063ome");
+
+  it.each([
+    ["v", 1], ["loads", 1], ["nextSeq", 99], ["records", []], ["digest", "damaged"],
+    ["seq", 1], ["intentRef", "other"], ["scope", "other"], ["contextTag", TAG],
+    ["outcome", "IN_FLIGHT"], ["code", null], ["loadNo", 2],
+  ] as const)("rejects literal and escaped duplicate %s despite a valid surviving digest", (key, earlier) => {
+    for (const spelling of [key, `\\u${key.charCodeAt(0).toString(16).padStart(4, "0")}${key.slice(1)}`]) {
+      const raw = duplicateMember(valid, key, earlier, spelling);
+      const env = JSON.parse(raw);
+      expect(env).toEqual(JSON.parse(valid));
+      expect(env.digest).toBe(sha256Hex(JSON.stringify([env.v, env.loads, env.nextSeq, env.records])));
+      const store = new FakeSessionStore();
+      store.data.set(SESSION_JOURNAL_KEY, raw);
+      expect(peekSessionJournal(store)).toEqual(corrupt);
+      expect(store.sets).toBe(0);
+      expect(store.getItem(SESSION_JOURNAL_KEY)).toBe(raw);
+      const journal = openSessionJournal(store);
+      expect(journal.status()).toEqual(corrupt);
+      expect(journal.records()).toEqual([]);
+      expect(store.getItem(SESSION_JOURNAL_KEY)).toBeNull();
+      expect(JSON.parse(store.getItem(SESSION_JOURNAL_QUARANTINE_KEY)!)).toEqual({ v: 1, cause: "CORRUPT", raw });
+      expect(openSessionJournal(store).status()).toEqual(corrupt);
+    }
+  });
+
+  it.each(["begin", "settle", "markUnknown", "recoverInFlight"])("checks changed evidence during %s", operation => {
+    const store = new FakeSessionStore();
+    const journal = openSessionJournal(store);
+    expect(begin(journal, 1).ok).toBe(true);
+    const answer = blob({ nextSeq: 2 }, [{ ...journalRecord, outcome: "CONFIRMED", code: null }]);
+    store.data.set(SESSION_JOURNAL_KEY, duplicateMember(answer, "outcome", "IN_FLIGHT"));
+    const refused = { ok: false, reason: "EVIDENCE_LOST" };
+    if (operation === "begin") expect(begin(journal, 2)).toEqual(refused);
+    if (operation === "settle") expect(journal.settle("intent-1", "CONFIRMED", null)).toEqual(refused);
+    if (operation === "markUnknown") expect(journal.markUnknown("intent-1", "LOST")).toBe(false);
+    if (operation === "recoverInFlight") expect(journal.recoverInFlight("TAB_RESUMED")).toBe(0);
+    expect(journal.status()).toEqual(corrupt);
+    expect(journal.records()).toEqual([]);
+    expect(journal.scopeBlock("subject-1")).toMatchObject({ reason: "evidence-lost" });
+  });
+
+  const wrap = (raw: string) => JSON.stringify({ v: 1, cause: "LOST_DURING_SESSION", raw });
+  it.each([
+    duplicateMember(wrap(valid), "v", 0),
+    duplicateMember(wrap(valid), "cause", "CORRUPT"),
+    duplicateMember(wrap(valid), "raw", "", "r\\u0061w"),
+    duplicateMember(valid, "loads", 2),
+    ambiguous,
+    wrap(ambiguous),
+  ])("excludes ambiguous quarantine evidence %#", marker => {
+    const store = new FakeSessionStore();
+    store.data.set(SESSION_JOURNAL_QUARANTINE_KEY, marker);
+    expect(peekSessionJournal(store).kind).toBe("evidence-lost");
+    const journal = openSessionJournal(store);
+    expect(journal.status().kind).toBe("evidence-lost");
+    expect([journal.load(), journal.nextSeq()]).toEqual([0, 0]);
+    expect(journal.records()).toEqual([]);
+    expect(begin(journal, 3)).toEqual({ ok: false, reason: "EVIDENCE_LOST" });
+  });
+
+  it("keeps only validated history when the checkpoint changes during readback", () => {
+    const store = new FakeSessionStore();
+    store.data.set(SESSION_JOURNAL_QUARANTINE_KEY, wrap(blob()));
+    store.data.set(SESSION_JOURNAL_KEY, blob({ nextSeq: 2 }, [journalRecord]));
+    const write = store.setItem.bind(store);
+    store.setItem = (key, value) => {
+      write(key, value);
+      if (store.sets === 1) store.data.set(key, wrap(ambiguous));
+    };
+    const journal = openSessionJournal(store);
+    expect(store.sets).toBe(2);
+    for (const page of [journal, openSessionJournal(store)]) {
+      expect(page.records()).toEqual([journalRecord]);
+      expect([page.load(), page.nextSeq()]).toEqual([1, 2]);
+      expect(page.status().kind).toBe("evidence-lost");
+    }
+  });
+
+  it("allows escaped names in sibling records and large fork checkpoints", () => {
+    const store = new FakeSessionStore();
+    store.data.set(SESSION_JOURNAL_KEY, valid.replaceAll('"outcome":', '"out\\u0063ome" \r\n:'));
+    expect(openSessionJournal(store).records()).toEqual([journalRecord, confirmed]);
+    store.data.clear();
+    const forks = Array.from({ length: 110 }, (_, i) => ({ ...journalRecord, scope: `fork-${i}` }));
+    const snapshot = blob({ nextSeq: 2 }, forks);
+    expect(snapshot.length).toBeGreaterThan(SESSION_JOURNAL_BUDGET.maxBytes);
+    store.data.set(SESSION_JOURNAL_QUARANTINE_KEY, wrap(snapshot));
+    expect(openSessionJournal(store).records()).toEqual(forks);
+  });
+
+  it("bounds scanning before version classification and skips quoted syntax", () => {
+    const store = new FakeSessionStore();
+    const peek = (raw: string) => {
+      store.data.set(SESSION_JOURNAL_KEY, raw);
+      return peekSessionJournal(store);
+    };
+    const future = JSON.stringify({ v: 2, extra: [{ text: '\\"}, "v": [{{' }] });
+    expect(peek(future)).toEqual({ kind: "evidence-lost", cause: "UNSUPPORTED_VERSION" });
+    expect(peek(duplicateMember(future, "v", 1))).toEqual(corrupt);
+    expect(peek(`{"v":2,"x":${"[".repeat(32)}${"]".repeat(32)}}`)).toEqual(corrupt);
+    expect(peek(JSON.stringify({ v: 2, ...Array(64).fill(1) }))).toEqual(corrupt);
+    for (const raw of ['}', '{"v":2]', '{"v":"', '{"v":"\\', '{"v":2,}']) expect(peek(raw)).toEqual(corrupt);
+  });
 });
