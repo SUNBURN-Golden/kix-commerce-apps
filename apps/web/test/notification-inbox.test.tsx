@@ -15,6 +15,7 @@ import {
   NotificationInboxController,
   createNotBoundNotificationInbox,
   createStubNotificationInbox,
+  type NotifyReceipt,
   type NotifyRole,
   type NotifyScenario,
   type StubNotificationInbox,
@@ -554,6 +555,97 @@ describe("notification inbox not-bound and registry", () => {
     );
     expect(markup).toContain("Notification inbox (synthetic)");
     expect(markup).toContain('data-provenance="synthetic"');
+    expectClean(markup);
+  });
+});
+
+describe("notification display after action evidence is edited", () => {
+  it.each([
+    ["ntf-0001", { kind: "authority", ref: "trd-0001", href: "/receipts" }],
+    ["ntf-0002", { kind: "support", inquiryRef: "nqy-0001" }],
+  ] as const)("renders only the original destination for %s", async (ref, destination) => {
+    const r = rig();
+    const act = r.port.act.bind(r.port);
+    const receipts: NotifyReceipt[] = [];
+    r.port.act = async (request) => {
+      const outcome = await act(request);
+      if (outcome.kind === "applied") receipts.push(outcome.receipt);
+      return outcome;
+    };
+    await ready(r);
+    const result = await r.controller.resolveAction(ref);
+    if (result.kind !== "APPLIED" || !result.record.receipt || !receipts[0]) throw new Error("Missing receipt");
+    const original = modelOf(r).request;
+    expect(original?.destination).toEqual(destination);
+    for (const receipt of [receipts[0], result.record.receipt]) {
+      if (receipt.destination?.kind === "authority") receipt.destination.ref = "trd-9999";
+      if (receipt.destination?.kind === "support") receipt.destination.inquiryRef = "nqy-9999";
+      receipt.notificationRef = "ntf-9999";
+      receipt.checkedGeneration = 9999;
+      const model = modelOf(r);
+      expect(model.request).toEqual(original);
+      const markup = pageHtml(model);
+      expect(markup).not.toContain("9999");
+      expect(markup).toContain("confirmsEconomicEffect false");
+      expect(markup).toContain("externalSendWired false");
+      if (destination.kind === "authority") {
+        expect(markup).toContain('href="/receipts"');
+        expect(markup).toContain(destination.ref);
+      } else {
+        expect(markup).toContain('id="notify-open-inquiry"');
+        expect(markup).toContain(destination.inquiryRef);
+      }
+      expectClean(markup);
+    }
+    expect(r.port.effects().acts).toBe(1);
+  });
+
+  it("clears the sensitive support destination and inquiry when the buyer leaves", async () => {
+    const r = rig();
+    await ready(r);
+    const result = await r.controller.resolveAction("ntf-0004");
+    if (result.kind !== "APPLIED" || result.record.receipt?.destination?.kind !== "support") throw new Error("Missing support");
+    result.record.receipt.destination.inquiryRef = "nqy-9999";
+    expect(modelOf(r).request?.destination).toEqual({ kind: "support", inquiryRef: "nqy-0002" });
+    expect(await r.controller.loadInquiry("nqy-0002")).toMatchObject({ phase: "loaded" });
+    expect(pageHtml(modelOf(r))).toContain("Detail withheld at the source.");
+    r.controller.switchActor(NOTIFY_SETTLER_ACTOR);
+    r.controller.switchRole("settler");
+    await ready(r);
+    const model = modelOf(r);
+    expect(model.request).toBeNull();
+    expect(r.controller.state().inquiry.value).toBeNull();
+    const markup = pageHtml(model, "clean", "stub", NOTIFY_SETTLER_ACTOR, "settler");
+    expect(markup).not.toMatch(/nqy-0002|nqy-9999|notify-open-inquiry|ntf-0004/);
+    expectClean(markup);
+  });
+
+  it.each(["clean", "act-lost"] as const)("keeps failed actions out of the success display in %s", async (scenario) => {
+    const r = rig(scenario);
+    await ready(r);
+    if (scenario === "clean") r.port.synthetic("rotate-grant", "ngr-0001");
+    const result = await r.controller.markRead("ntf-0001");
+    if (result.kind !== "UNKNOWN" && result.kind !== "REJECTED") throw new Error("Expected failure");
+    const original = modelOf(r).request;
+    result.record.phase = "applied";
+    result.record.receipt = {
+      kind: "resolved", notificationRef: "ntf-9999", checkedGeneration: 99,
+      destination: { kind: "authority", ref: "trd-9999" }, confirmsEconomicEffect: false, externalSendWired: false,
+    };
+    expect(modelOf(r).request).toEqual(original);
+    if (scenario === "act-lost") {
+      r.controller.switchRole("organizer");
+      expect(modelOf(r).request).toBeNull();
+      expect(modelOf(r).fenceLine).toContain("unknown outcome");
+      r.controller.switchRole("buyer");
+      await ready(r);
+      expect(modelOf(r).request).toEqual(original);
+      expect((await r.controller.resolveAction("ntf-0001")).kind).toBe("FENCED");
+    }
+    const markup = pageHtml(modelOf(r), scenario);
+    expect(markup).toContain(scenario === "clean" ? "GENERATION_STALE" : "Fenced.");
+    expect(markup).not.toMatch(/9999|data-destination=|data-request-phase="applied"/);
+    expect(r.port.effects().acts).toBe(1);
     expectClean(markup);
   });
 });
