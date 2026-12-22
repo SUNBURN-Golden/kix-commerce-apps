@@ -461,3 +461,24 @@ describe("market fixture write-ahead ownership", () => {
     expect(port.advanceCommerceJourney).not.toHaveBeenCalled();
   });
 });
+
+it("suppresses listed and paid facts on repeated recovery of duplicate history", async () => {
+  const store = memoryStore();
+  const key = "kix-resale-intent:stub";
+  const raw = JSON.stringify({ v: 1, pinDigest, mode: "stub", operationId: `resale:${crypto.randomUUID()}`,
+    step: "market-accept", confirmed: "market-pay", listed: "LISTED", paid: "PAYMENT_NOTED",
+  }).replace('{"v"', '{"paid":"NO_EVIDENCE","v"');
+  store.setItem(key, raw);
+  const port = { advanceCommerceJourney: vi.fn() };
+  for (let reload = 0; reload < 2; reload++) {
+    const session = new MarketJourneySession(port, store, "stub");
+    const { container } = await renderDom(<ResaleJourneyPanel session={session} />);
+    expect(container.textContent).toContain("SESSION_EVIDENCE_LOST");
+    expect(Array.from(container.querySelectorAll("[data-market-fact]"), cell => cell.textContent))
+      .toEqual(Array(4).fill("NO_EVIDENCE"));
+    await session.run("reservation-clock");
+    expect(port.advanceCommerceJourney).not.toHaveBeenCalled();
+    expect(store.keys()).toEqual([key]);
+    expect(store.getItem(key)).toBe(raw);
+  }
+});

@@ -1,7 +1,7 @@
 import { CONSENT_COMPOSED, GIFT_COMPOSED, ORGANIZER_COMPOSED } from "../../../packages/protocol-adapter/src/composer-runtime";
 import { sha256Hex } from "../../../packages/protocol-adapter/src/sha256";
 import type { SessionStorePort } from "../../../packages/protocol-adapter/src/shell-entry";
-import { attemptNumber, EVIDENCE_LOST, isCoreIntentScope, ownedIntentKeys, persistOwnedIntent, pinDigest, readBookingIntent, readOwnedIntent, type Mode } from "./booking-journey-intent";
+import { parseIntentJson, attemptNumber, EVIDENCE_LOST, isCoreIntentScope, ownedIntentKeys, persistOwnedIntent, pinDigest, readBookingIntent, readOwnedIntent, type Mode } from "./booking-journey-intent";
 import type { COUNTER_EXHAUSTED } from "./desk-attempts";
 import type { PageSessionStore } from "./session-store";
 
@@ -71,7 +71,7 @@ export function readCoreDeskIntent(store: SessionStorePort | null, desk: Desk, m
     if (!store) return EVIDENCE_LOST;
     const raw = readOwnedIntent(store, storageKey ?? keyFor(desk, mode, scope));
     if (raw === null) return null;
-    const row = JSON.parse(raw);
+    const row = parseIntentJson(raw) as DeskIntent & { v: number; pinDigest: string; desk: Desk; mode: Mode; scope: string };
     if (Object.keys(row).length === 9 && row.v === 1 && row.pinDigest === pinDigest && row.desk === desk &&
         row.mode === mode && row.scope === scope && validIntent(desk, scope, row)) return row as DeskIntent;
   } catch {

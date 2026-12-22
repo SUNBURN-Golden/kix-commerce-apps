@@ -2,7 +2,7 @@ import { canCancelBefore, ResaleJourney } from "../../../packages/protocol-adapt
 import { MARKET_STEPS, type MarketStep } from "../../../packages/protocol-adapter/src/resale-journey-fixture";
 import type { CommerceJourneyPort } from "../../../packages/protocol-adapter/src/commerce-journey-command";
 import { ProtocolError, type SessionStorePort } from "../../../packages/protocol-adapter/src/shell-entry";
-import { EVIDENCE_LOST, persistOwnedIntent, pinDigest, type Mode } from "./booking-journey-intent";
+import { parseIntentJson, EVIDENCE_LOST, persistOwnedIntent, pinDigest, type Mode } from "./booking-journey-intent";
 import { onNavigation } from "./shell/navigation-observers";
 
 interface Intent {
@@ -20,8 +20,8 @@ function readIntent(store: SessionStorePort | null, key: string, mode: Mode): In
     if (!store) return EVIDENCE_LOST;
     const raw = store.getItem(key);
     if (raw === null) return null;
-    const row = JSON.parse(raw);
-    const confirmedIndex = MARKET_STEPS.indexOf(row.confirmed);
+    const row = parseIntentJson(raw) as Intent;
+    const confirmedIndex = MARKET_STEPS.findIndex(step => step === row.confirmed);
     const next = MARKET_STEPS[confirmedIndex + 1];
     if (Object.keys(row).length === 8 && row.v === 1 && row.pinDigest === pinDigest && row.mode === mode &&
         (row.confirmed === null || confirmedIndex >= 0) && next &&

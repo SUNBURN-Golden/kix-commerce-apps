@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { pinDigest } from "../src/booking-journey-intent";
 import { act } from "react";
 import { expect, it, vi } from "vitest";
 import CommerceJourneyPanel from "../src/pages/CommerceJourneyPanel";
@@ -63,4 +64,25 @@ it("publishes counter exhaustion after the final safe fixture send", async () =>
   expect(element<HTMLButtonElement>(container, "[data-commerce-step=register-show]").disabled).toBe(true);
   expect(sessionStorage.getItem("kix-journey-intent:fsm:stub")).toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("holds every branch and event for ambiguous FSM history", async () => {
+  vi.resetModules();
+  const { default: FreshPanel } = await import("../src/pages/CommerceJourneyPanel");
+  send.mockReset();
+  const key = "kix-journey-intent:fsm:stub";
+  const raw = JSON.stringify({ v: 1, pinDigest, mode: "stub", eventId: "x", branch: "admission",
+    step: "register-show", operationId: "jrn:fsm:x:2:register-show",
+    lastConfirmed: { step: "reservation-clock", operationId: "jrn:fsm:x:1:reservation-clock" },
+  }).replace('{"v"', '{"lastConfirmed":null,"v"');
+  sessionStorage.setItem(key, raw);
+  const { container, rerender } = await renderDom(<FreshPanel eventId="x" />);
+  for (const eventId of ["x", "other", "x"]) {
+    await rerender(<FreshPanel eventId={eventId} />);
+    expect(container.textContent).toContain("SESSION_EVIDENCE_LOST");
+    expect(container.textContent).not.toContain("jrn:fsm:");
+    expect(container.querySelector("[data-commerce-branch], [data-commerce-step]")).toBeNull();
+    expect(sessionStorage.getItem(key)).toBe(raw);
+  }
+  expect(send).not.toHaveBeenCalled();
 });

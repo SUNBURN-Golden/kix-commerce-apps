@@ -1,3 +1,4 @@
+import { pinDigest } from "../src/booking-journey-intent";
 import { memoryStore, installAttemptStorage } from "./support/session-store";
 import { describe, expect, it } from "vitest";
 import {
@@ -465,4 +466,24 @@ it("refuses dispatch when the consent write-ahead read-back is truncated", async
   await desk.send("consent-write-refused", "set_consent", DRAFT);
   expect(desk.view("consent-write-refused").rows[0]).toMatchObject({ status: "not-sent", code: "SESSION_EVIDENCE_LOST" });
   expect(calls).toHaveLength(0);
+});
+
+it("keeps ambiguous consent history fenced across reloads", async () => {
+  const store = memoryStore();
+  const key = "kix-consent-intent:stub:x";
+  const raw = JSON.stringify({ v: 1, pinDigest, mode: "stub", desk: "consent", scope: "x", scopeDigest: "a".repeat(64),
+    step: "authorize_marketing", operationId: "cns:x:1:authorize_marketing",
+    lastConfirmed: { step: "set_consent", operationId: "cns:x:1:set_consent" },
+  }).replace('"lastConfirmed":{', '"lastConfirmed":{"st\\u0065p":null,');
+  store.setItem(key, raw);
+  for (let reload = 0; reload < 2; reload++) {
+    const { desk, calls } = stubDesk(async (input, shape) => shape.invokeLocalCall(input), store);
+    await desk.send("x", "set_consent", DRAFT);
+    const { rows } = desk.view("x");
+    expect(rows[0]).toMatchObject({ code: "SESSION_EVIDENCE_LOST", operationId: null });
+    expect(rows.some(row => row.status === "confirmed" || row.receipt != null)).toBe(false);
+    expect(calls).toHaveLength(0);
+    expect(store.keys()).toEqual([key]);
+    expect(store.getItem(key)).toBe(raw);
+  }
 });

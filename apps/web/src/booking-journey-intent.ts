@@ -1,9 +1,12 @@
+import { parseIntentJson } from "./intent-json";
 import { ProtocolError, type SessionStorePort } from "../../../packages/protocol-adapter/src/shell-entry";
 import { JOURNEY_COMPOSED, type JourneyStep } from "../../../packages/protocol-adapter/src/booking-journey";
 import type { CommerceJourneyBranch } from "../../../packages/protocol-adapter/src/commerce-journey";
 import type { CommerceJourneyStep } from "../../../packages/protocol-adapter/src/commerce-journey-command";
 import { assertAllowedStorageKey } from "./storage-allow-list";
 
+// Keep one import edge into the booking chunk so lazy desks initialize in order.
+export { parseIntentJson };
 export type OwnedIntent = ReturnType<typeof persistOwnedIntent>;
 export type Mode = "stub" | "integration-http";
 type Step = JourneyStep | CommerceJourneyStep;
@@ -57,7 +60,7 @@ export function readBookingIntent(store: SessionStorePort | null, mode: Mode, sc
     if (!store) return EVIDENCE_LOST;
     const raw = readOwnedIntent(store, keyFor(mode, coreEventId));
     if (raw === null) return null;
-    const row: BookingIntent = JSON.parse(raw);
+    const row = parseIntentJson(raw) as BookingIntent;
     if (row.v !== 1 || row.mode !== mode || row.pinDigest !== pinDigest ||
         typeof row.eventId !== "string" || !row.eventId || Object.keys(row).length !== 8 ||
         (row.lastConfirmed !== null && Object.keys(row.lastConfirmed).length !== 2)) return EVIDENCE_LOST;
