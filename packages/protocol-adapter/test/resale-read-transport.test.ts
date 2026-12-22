@@ -11,7 +11,7 @@ import { dispatchResaleRead as browserRead } from "../src/adapter-transport.brow
 import { PRODUCT_RESALE_READS, type ResaleReadRequest } from "../src/resale-market-reads.js";
 import { RESALE_READ_PATHS } from "../src/resale-read-paths.js";
 import { STUB_RESALE_REQUEST_SCHEMAS } from "../src/resale-read-stub.js";
-import { ResaleRecoveryAttempts, verifyResaleReadGrant } from "../src/resale-read-transport.node.js";
+import { dispatchResaleRead, ResaleRecoveryAttempts, verifyResaleReadGrant } from "../src/resale-read-transport.node.js";
 import { fixtureJourney, through } from "./support/resale-journey.js";
 
 const base = "http://127.0.0.1:8765";
@@ -36,6 +36,74 @@ async function close(server: Server): Promise<void> {
   server.closeAllConnections();
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }
+
+describe.each([
+  { query: "get_listing", source: "resale" },
+  { query: "get_settlement", source: "settlement" },
+] as const)("$query source watermark", ({ query, source }) => {
+  const path = new URL(`../vendor/commerce-journey/reference/read_model/vectors/${source}.json`, import.meta.url);
+  const { body, accepted_through } = JSON.parse(readFileSync(path, "utf8")).queries[query].vectors[0].expected.ok;
+  const input = query === "get_listing"
+    ? { actor: body.seller_role, listing_id: body.listing_id }
+    : { actor: "organizer-1", listing_id: body.trade_id };
+  const request = { query, input };
+  const cut = { source, generation: watermark.generation, token: watermark.token, ...accepted_through };
+  const query_digest = createHash("sha256").update(JSON.stringify({ input, query })).digest("hex");
+
+  function reply(count: number, journal = cut.journal_entries) {
+    return {
+      ...observation, query_digest, accepted_through: { ...cut, journal_entries: journal },
+      body: { ...body, accepted_entries: count },
+    };
+  }
+
+  it.each([
+    ["lower", body.accepted_entries, cut.journal_entries, true],
+    ["equal", body.accepted_entries, body.accepted_entries, true],
+    ["zero", 0, cut.journal_entries, false],
+    ["unsafe", Number.MAX_SAFE_INTEGER + 1, cut.journal_entries, false],
+    ["above watermark", cut.journal_entries + 1, cut.journal_entries, false],
+  ] as const)("checks subject count (%s) in one POST", async (_, count, journal, valid) => {
+    const evidence = reply(count, journal);
+    const send = vi.fn<typeof fetch>((_url, init) => Promise.resolve(Response.json(evidence, { headers: echoIntegrationGateHeaders(init) })));
+    const result = new HttpProtocolAdapter(base, send).readResale(request);
+    if (valid) {
+      await expect(result).resolves.toMatchObject({ kind: "FIXTURE_ONLY", source: "integration-gate", observation: evidence });
+    } else {
+      await expect(result).rejects.toMatchObject({ code: "GATE_STATUS" });
+    }
+    expect(send).toHaveBeenCalledOnce();
+    const [url, init] = send.mock.calls[0]!;
+    expect(url).toBe(`${base}${RESALE_READ_PATHS[query]}`);
+    expect(init).toMatchObject({ method: "POST", redirect: "manual", body: JSON.stringify(input) });
+    expect(new Headers(init?.headers).has("Idempotency-Key")).toBe(false);
+  });
+
+  it("observes only valid cuts for recovery", async () => {
+    const attempts = new ResaleRecoveryAttempts();
+    attempts.observePosition({ ...cut, journal_entries: 1 });
+    const observe = vi.spyOn(attempts, "observePosition");
+    const trace = { requestId: "request", correlationId: "correlation" };
+    for (const count of [0, Number.MAX_SAFE_INTEGER + 1, cut.journal_entries + 1]) {
+      const exchange = vi.fn(async () => ({ status: 200, body: reply(count), trace }));
+      await expect(dispatchResaleRead(request, exchange, attempts)).rejects.toMatchObject({ code: "GATE_STATUS" });
+      expect(exchange).toHaveBeenCalledOnce();
+      expect(observe).not.toHaveBeenCalled();
+    }
+    const exchange = vi.fn(async () => ({ status: 200, body: reply(body.accepted_entries), trace }));
+    await expect(dispatchResaleRead(request, exchange, attempts)).resolves.toMatchObject({ kind: "FIXTURE_ONLY" });
+    expect(exchange).toHaveBeenCalledOnce();
+    expect(observe).toHaveBeenCalledExactlyOnceWith(cut);
+  });
+
+  it("refuses browser HTTP before exchange", async () => {
+    const send = vi.fn();
+    await expect(browserRead(request, send)).resolves.toMatchObject({
+      kind: "NOT_BOUND", reason: "Fixture HTTP reads require Node loopback.",
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+});
 
 describe("resale read qualification and exchange", () => {
   it("admits exactly six fixture POST routes and refuses each product read in both adapters", async () => {
