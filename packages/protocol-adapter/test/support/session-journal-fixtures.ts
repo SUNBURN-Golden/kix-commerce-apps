@@ -36,3 +36,10 @@ export function invalidCounterFixtures() {
   }
   return fixtures;
 }
+
+/** Insert before the last matching field so ordinary parsing preserves the original fixture values. */
+export function duplicateMember(raw: string, key: string, earlier: unknown, spelling = key): string {
+  const index = raw.lastIndexOf(`"${key}":`);
+  if (index < 0) throw new Error(`Missing fixture field ${key}`);
+  return raw.slice(0, index) + `"${spelling}" \t: ${JSON.stringify(earlier)},` + raw.slice(index);
+}

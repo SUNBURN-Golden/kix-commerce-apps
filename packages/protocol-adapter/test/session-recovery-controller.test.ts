@@ -14,7 +14,7 @@ import {
   type SessionJournal,
   type SessionSender,
 } from "../src/index.js";
-import { invalidCounterFixtures, journalBlob, journalRecord, MAX_COUNTER as M } from "./support/session-journal-fixtures.js";
+import { duplicateMember, invalidCounterFixtures, journalBlob, journalRecord, MAX_COUNTER as M } from "./support/session-journal-fixtures.js";
 import { FakeSessionStore } from "./support/fake-session-store.js";
 
 interface Spy {
@@ -479,5 +479,56 @@ describe("counter refusals before synthetic dispatch", () => {
     expect(await page.controller.run(SECOND)).toMatchObject({ kind: "FENCED" });
     expect(spy.submits).toBe(1);
     expect((await load(store, spy)).controller.state().status).toEqual({ kind: "evidence-lost", cause: "CORRUPT" });
+  });
+});
+
+describe("ambiguous evidence at dispatch and settlement", () => {
+  const fenced = { kind: "FENCED", fence: { reason: "evidence-lost", cause: "CORRUPT" } };
+
+  it.each(["before open", "before run", "after begin"])("blocks both scopes when injected %s", async timing => {
+    const store = new FakeSessionStore();
+    const spy = { submits: 0 };
+    const answer = journalBlob({ nextSeq: 2 }, [{ ...journalRecord, outcome: "CONFIRMED", code: null }]);
+    const inject = () => store.data.set(SESSION_JOURNAL_KEY, duplicateMember(answer, "outcome", "UNKNOWN", "out\\u0063ome"));
+    if (timing === "before open") inject();
+    const { controller, stub } = await load(store, spy, "clean");
+    if (timing === "before run") inject();
+    if (timing === "after begin") {
+      const unsubscribe = controller.subscribe(() => {
+        unsubscribe();
+        const raw = store.getItem(SESSION_JOURNAL_KEY)!;
+        store.data.set(SESSION_JOURNAL_KEY, duplicateMember(raw, "outcome", "UNKNOWN"));
+      });
+    }
+    expect(await controller.run(FIRST)).toMatchObject(fenced);
+    expect(await controller.run(SECOND)).toMatchObject(fenced);
+    expect(controller.state().records).toEqual([]);
+    expect(stub.effects().attaches).toBe(0);
+    const reopened = await load(store, spy, "clean");
+    expect(reopened.controller.resume()).toBe(0);
+    expect(await reopened.controller.run(FIRST)).toMatchObject(fenced);
+    expect(reopened.controller.state().records).toEqual([]);
+    expect(spy.submits).toBe(0);
+  });
+
+  it.each(["verify", "settle"])("keeps a late confirmation observation-only after evidence loss at %s", async phase => {
+    const store = new FakeSessionStore();
+    const spy = { submits: 0 };
+    const { controller, journal, stub } = await load(store, spy, "held-response");
+    const pending = controller.run(FIRST);
+    await Promise.resolve();
+    const answer = journalBlob({ nextSeq: 2 }, [{ ...journal.records()[0], outcome: "CONFIRMED" }]);
+    store.data.set(SESSION_JOURNAL_KEY, duplicateMember(answer, "outcome", "IN_FLIGHT"));
+    if (phase === "verify") expect(controller.verify().kind).toBe("evidence-lost");
+    stub.deliverHeld();
+    expect(await pending).toMatchObject({ kind: "UNKNOWN", observed: "confirmed" });
+    expect(controller.state().observations).toHaveLength(1);
+    expect(journal.records()).toEqual([]);
+    expect(await controller.run(FIRST)).toMatchObject(fenced);
+    const reopened = await load(store, spy, "clean");
+    expect(reopened.controller.resume()).toBe(0);
+    expect(await reopened.controller.run(SECOND)).toMatchObject(fenced);
+    expect(reopened.controller.state().records).toEqual([]);
+    expect(spy.submits).toBe(1);
   });
 });

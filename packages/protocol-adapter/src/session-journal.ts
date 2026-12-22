@@ -182,6 +182,43 @@ function parseRecord(value: unknown, loads: number, nextSeq: number): SessionRec
 
 type Parsed = { kind: "ok"; env: Envelope } | { kind: "bad"; cause: "CORRUPT" | "UNSUPPORTED_VERSION" };
 
+// Bound open containers and names per object independently of the number
+// of forked records in a checkpoint. JSON.parse handles the full grammar.
+const MAX_JSON_DEPTH = 32;
+const MAX_OBJECT_KEYS = 64;
+
+function parseJournalJson(text: string): unknown {
+  const stack: (Set<string> | null)[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === "{" || char === "[") {
+      if (stack.length >= MAX_JSON_DEPTH) throw new SyntaxError("Journal nesting limit");
+      stack.push(char === "{" ? new Set<string>() : null);
+    } else if (char === "}" || char === "]") {
+      const container = stack.pop();
+      if (container === undefined || (container === null) !== (char === "]")) {
+        throw new SyntaxError("Unmatched journal delimiter");
+      }
+    } else if (char === '"') {
+      const start = i;
+      while (++i < text.length && text[i] !== '"') {
+        if (text[i] === "\\") i++;
+      }
+      if (i >= text.length) throw new SyntaxError("Unterminated journal string");
+      const keys = stack.at(-1);
+      if (!keys) continue;
+      const end = i + 1;
+      while (i + 1 < text.length && /[ \t\r\n]/.test(text[i + 1])) i++;
+      if (text[i + 1] !== ":") continue;
+      if (keys.size >= MAX_OBJECT_KEYS) throw new SyntaxError("Journal member limit");
+      const key: string = JSON.parse(text.slice(start, end));
+      if (keys.has(key)) throw new SyntaxError("Duplicate journal member");
+      keys.add(key);
+    }
+  }
+  return JSON.parse(text);
+}
+
 /** Only the write-ahead envelope supplies a dispatch budget and requires unique sequences and references. */
 function parseEnvelope(raw: string, budget?: SessionJournalBudget): Parsed {
   const bad = (cause: "CORRUPT" | "UNSUPPORTED_VERSION"): Parsed => ({ kind: "bad", cause });
@@ -190,7 +227,7 @@ function parseEnvelope(raw: string, budget?: SessionJournalBudget): Parsed {
   }
   let value: unknown;
   try {
-    value = JSON.parse(raw);
+    value = parseJournalJson(raw);
   } catch {
     return bad("CORRUPT");
   }
@@ -263,7 +300,7 @@ function quarantinedHistory(trusted: Envelope, candidate: Envelope): Envelope {
 
 function readQuarantine(text: string): { cause: EvidenceLostCause; snapshot?: string } {
   try {
-    const value: unknown = JSON.parse(text);
+    const value: unknown = parseJournalJson(text);
     if (!isPlainObject(value)) return { cause: "CORRUPT" };
     const { v, cause, raw } = value;
     // Snapshots use the same envelope as the primary key and can hold records from multiple branches.
