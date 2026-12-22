@@ -342,6 +342,15 @@ describe("pinned fixture on the market", () => {
     expect(container.textContent).toContain("UNKNOWN");
     expect(container.textContent).toContain("Blocked action market-accept");
     expect(container.textContent).toContain("Last confirmed step market-pay");
+    const reader = vi.spyOn(marketReads, "readMarketFixture").mockImplementation(adapter.readResale.bind(adapter));
+    await click(button(container, "get_operation_recovery"));
+    await click(button(container, "Read receipt through this cut"));
+    expect(reader).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("FIXTURE_ONLY · ACCEPTED");
+    expect(container.textContent).toContain("Blocked action market-accept");
+    expect(session.journey.state()).toMatchObject({ confirmed: "market-pay", fenced: true, last: { kind: "UNKNOWN" } });
+    expect(element<HTMLButtonElement>(container, "[data-market-step]").disabled).toBe(true);
+    expect(send).toHaveBeenCalledTimes(12);
     const reloaded = new MarketJourneySession(adapter, sessionStorage, "stub");
     await rerender(<ResaleJourneyPanel session={reloaded} />);
     expect(container.textContent).toContain("Unresolved tab history market-accept");

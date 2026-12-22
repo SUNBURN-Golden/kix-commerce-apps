@@ -10,6 +10,11 @@ declare global {
       applied?: string;
       sends: string[];
     };
+    __kixFixtureRead?: {
+      mode: import("../../web/test/support/resale-fixture-browser").ReadMode;
+      count: number;
+      release?: () => void;
+    };
     __kixResaleJourney?: { sends: number; release?: () => void };
   }
 }

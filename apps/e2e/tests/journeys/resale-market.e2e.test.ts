@@ -1,3 +1,5 @@
+import { fixtureKeyboard, type ReadMode } from "../../../web/test/support/resale-fixture-browser";
+import type { Page } from "playwright-core";
 import type {} from "../../src/resale-fault-types";
 import { describe, expect, it } from "vitest";
 import { useBrowser } from "../../src/suite";
@@ -385,6 +387,28 @@ describe("synthetic resale marketplace", () => {
 
 });
 
+
+function keyboardProbe(page: Page) {
+  return {
+    arm: async (mode: ReadMode) => {
+      await page.evaluate(mode => { window.__kixFixtureRead = { mode, count: window.__kixFixtureRead?.count ?? 0 }; }, mode);
+    },
+    tabTo: (selector: string) => tabTo(page, selector),
+    press: (key: string) => page.keyboard.press(key),
+    status: async (text: string) => {
+      const status = page.locator("details > [role=status][aria-atomic]").filter({ hasText: text });
+      await status.waitFor({ timeout: 5000 });
+      expect(await status.evaluate(el => el.parentElement!.outerHTML)).not.toContain("SECRET");
+    },
+    focused: async (label: string) => {
+      const button = page.locator("details:has(> [role=status][aria-atomic])").getByRole("button", { name: label, exact: true });
+      expect(await button.evaluate(el => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none"), label).toBe(true);
+    },
+    count: () => page.evaluate(() => window.__kixFixtureRead!.count),
+    release: () => page.evaluate(() => window.__kixFixtureRead!.release!()),
+  };
+}
+
 describe("pinned resale market fixture", () => {
   const suite = useBrowser();
   it.each([["purchase", "en"], ["cancel", "en"], ["purchase", "ko"], ["cancel", "ko"]] as const)(
@@ -418,12 +442,23 @@ describe("pinned resale market fixture", () => {
       await suite.pass(page, `resale.fixture.${branch}.${locale}`);
     } finally { await page.close(); }
   });
-  it("keeps a departed acceptance uncertain across products, reconnect and reload", async () => {
+  it.each(["en", "ko"] as const)("announces fixture pages and read failures by keyboard in %s", async locale => {
+    const page = await suite.newPage();
+    try {
+      await page.goto(suite.faultOrigin + "/resale/market?lang=" + locale);
+      await page.locator("details > [role=status][aria-atomic]").waitFor({ state: "attached" });
+      await fixtureKeyboard(keyboardProbe(page), locale, false);
+      await suite.quiet(page, "fixture listing keyboard reads");
+    } finally { await page.close(); }
+  });
+
+  it.each(["en", "ko"] as const)("keeps a departed acceptance uncertain across products, reconnect and reload in %s", async locale => {
+    const ko = locale === "ko";
     const page = await suite.newPage();
     try {
       await page.addInitScript(() => { window.__kixResaleJourney = { sends: 0 }; });
-      await page.goto(suite.faultOrigin + "/resale/market?lang=en");
-      await page.getByRole("link", { name: "Resale fixture journey" }).click();
+      await page.goto(suite.faultOrigin + "/resale/market?lang=" + locale);
+      await page.getByRole("link", { name: ko ? "재판매 모의 여정" : "Resale fixture journey" }).click();
       const panel = page.locator('section[aria-labelledby="market-journey-title"]');
       for (let i = 0; i < 12; i++) {
         await panel.locator("[data-market-step]").first().click();
@@ -436,20 +471,24 @@ describe("pinned resale market fixture", () => {
       expect(await panel.count()).toBe(0);
       await page.locator("[data-market-return]").click();
       await page.locator('[data-market-product-id="demo-001"]').click();
-      await panel.getByText(/Blocked action market-accept/).waitFor();
+      await panel.getByText(ko ? /차단된 동작 market-accept/ : /Blocked action market-accept/).waitFor();
+      expect(await panel.locator('[data-market-fact="acceptedTransferred"]').innerText()).toBe("NO_EVIDENCE");
+      expect(await page.evaluate(() => window.__kixResaleJourney!.sends)).toBe(12);
+      await fixtureKeyboard(keyboardProbe(page), locale, true);
+      expect(await panel.locator("[data-market-step]").isDisabled()).toBe(true);
       expect(await panel.locator('[data-market-fact="acceptedTransferred"]').innerText()).toBe("NO_EVIDENCE");
       expect(await page.evaluate(() => window.__kixResaleJourney!.sends)).toBe(12);
       await suite.quiet(page, "late receipt fenced on its originating fixture");
       await page.reload();
-      await panel.getByText(/Unresolved tab history market-accept/).waitFor();
+      await panel.getByText(ko ? /확인되지 않은 탭 기록 market-accept/ : /Unresolved tab history market-accept/).waitFor();
       expect(await panel.locator('[data-market-fact="paid"]').innerText()).toBe("PAYMENT_NOTED");
       await suite.session().context.setOffline(true);
       await page.locator('[data-connectivity-state="offline"]').waitFor();
       await suite.session().context.setOffline(false);
       await page.locator('[data-connectivity-state="local"]').waitFor();
-      await panel.getByText("Resale fixture reads", { exact: true }).click();
+      await panel.getByText(ko ? "재판매 fixture 조회" : "Resale fixture reads", { exact: true }).click();
       await panel.getByRole("button", { name: "get_operation_recovery", exact: true }).click();
-      const recovery = panel.getByRole("status").filter({ hasText: "Retry authority: none." });
+      const recovery = panel.getByRole("status").filter({ hasText: ko ? "재시도 권한 없음." : "Retry authority: none." });
       await recovery.waitFor();
       expect(await recovery.innerText()).toContain("FIXTURE_ONLY · UNKNOWN");
       expect(await panel.locator("[data-market-step]").isDisabled()).toBe(true);

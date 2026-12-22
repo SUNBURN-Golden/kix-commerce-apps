@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FixtureResaleRead, ResaleReadRequest, ResaleReadResult } from "../../../../packages/protocol-adapter/src/resale-market-reads";
 import { useT } from "../i18n/desk-context";
 import { messages } from "../i18n/messages/resale-market";
 import { readMarketFixture } from "../resale-market";
 import { SafeText } from "../safe-text";
+import { onNavigation } from "../shell/navigation-observers";
 
 type Request = ResaleReadRequest<FixtureResaleRead>;
 type Result = ResaleReadResult<FixtureResaleRead>;
@@ -33,60 +34,128 @@ function readFacts(result: Extract<Result, { kind: "FIXTURE_ONLY" }>): string {
   }
 }
 
-export function ResaleFixtureReads({ requests }: { requests: readonly Request[] }) {
-  const t = useT(messages);
-  const [result, setResult] = useState<Result | null>(null);
-  const [action, setAction] = useState<Request | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
-  const pending = useRef(false);
-  const generation = useRef(0);
-  useEffect(() => () => { generation.current++; pending.current = false; }, []);
+type State =
+  | { phase: "idle" }
+  | { phase: "loading"; request: Request; continuing: boolean }
+  | { phase: "unavailable"; request: Request }
+  | { phase: "result"; request: Request; result: Result; next: Request | undefined; continuing: boolean };
 
-  async function read(request: Request) {
-    if (pending.current) return;
-    const visit = generation.current;
-    pending.current = true;
-    setResult(null);
-    setUnavailable(false);
-    setAction(request);
+const refusals = {
+  READ_REQUEST_INVALID: "market.invalidRead",
+  NOT_FOUND: "market.missingRead",
+  READ_WATERMARK_UNMET: "market.unmetRead",
+  READ_CURSOR_REFUSED: "market.cursorRead",
+  CORE_BUSY: "market.busyRead",
+} as const;
+
+function continuation(request: Request, result: Result): Request | undefined {
+  if (result.kind !== "FIXTURE_ONLY") return;
+  if (request.query === "list_open_listings" && result.query === request.query) {
+    const { body, accepted_through } = result.observation;
+    if (body.truncated && body.next_cursor) return { query: request.query,
+      input: { ...request.input, cursor: body.next_cursor, minimum_watermark: accepted_through } };
+  }
+  if (request.query === "get_operation_recovery" && result.query === request.query &&
+      request.input.request_cut && "body" in result.observation && result.observation.body.status === "CUT_AVAILABLE") {
+    const { actor, subject, operation_id, trace_id } = request.input;
+    const identity = operation_id === undefined ? { trace_id } : { operation_id };
+    return { query: request.query, input: { actor, subject, ...identity, through: result.observation.accepted_through } };
+  }
+}
+
+function Observation({ result }: { result: Result }) {
+  const t = useT(messages);
+  if (result.kind === "NOT_BOUND") return <>{result.kind} · {t("market.browserUnavailable")}</>;
+  if (result.kind === "REFUSED") {
+    const code = Object.hasOwn(refusals, result.error) ? result.error as keyof typeof refusals : undefined;
+    return <>{result.kind} · <span>{result.status}{code && <> · {code}</>}</span> · {t(code ? refusals[code] : "market.refusedRead")}</>;
+  }
+  const cut = "accepted_through" in result.observation ? result.observation.accepted_through : undefined;
+  const facts = readFacts(result);
+  return <>
+    <div>{result.kind} · <SafeText value={facts || t("market.emptyFixtures")} /></div>
+    {result.query === "get_operation_recovery" && <div>{t(facts === "ACCEPTED" ? "market.receiptSeen" :
+      facts === "CUT_AVAILABLE" ? "market.cutReady" : "market.receiptUnknown")}</div>}
+    {(result.source === "stub" || result.source === "integration-gate") && <div>{t("market.sourceRead", { source: result.source })}</div>}
+    {cut && (cut.source === "resale" || cut.source === "settlement") && <div>
+      {t("market.cutRead", { source: cut.source, count: cut.journal_entries })}
+      {cut.logical_time_ms !== undefined && <> · {t("market.timeRead", { time: cut.logical_time_ms })}</>}
+    </div>}
+  </>;
+}
+
+export function ResaleFixtureReads({ requests }: { requests: readonly Request[] }) {
+  // A selector change starts a new lifetime even when the parent stays mounted.
+  const context = JSON.stringify(requests, (_, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value);
+  return <FixturePanel key={context} requests={requests} />;
+}
+
+function FixturePanel({ requests }: { requests: readonly Request[] }) {
+  const t = useT(messages);
+  const [state, setState] = useState<State>({ phase: "idle" });
+  const pending = useRef<Request | null>(null);
+  const departed = useRef(false);
+  const origin = useRef<HTMLButtonElement | null>(null);
+  const follow = useRef<HTMLButtonElement>(null);
+  const status = useId();
+  const loading = state.phase === "loading";
+  const next = state.phase === "result" ? state.next : undefined;
+  const action = loading && state.continuing ? state.request : next;
+
+  // The shell announces arrival in a parent layout effect. Subscribe after that
+  // announcement, but invalidate synchronously on unmount or selector change.
+  useLayoutEffect(() => () => { pending.current = null; }, []);
+  useEffect(() => onNavigation(() => {
+    departed.current = true;
+    pending.current = null;
+    setState({ phase: "idle" });
+  }), []);
+
+  useLayoutEffect(() => {
+    if (state.phase === "result" && !state.continuing && document.activeElement === origin.current) follow.current?.focus();
+  }, [state]);
+
+  async function read(input: Request, button: HTMLButtonElement, continuing = false) {
+    if (pending.current || departed.current) return;
+    const request = structuredClone(input);
+    pending.current = request;
+    if (!continuing) origin.current = button;
+    setState({ phase: "loading", request, continuing });
+    let completed: State = { phase: "unavailable", request };
     try {
-      const observation = await readMarketFixture<FixtureResaleRead>(request);
-      if (visit === generation.current) setResult(observation);
+      const result = await readMarketFixture<FixtureResaleRead>(structuredClone(request));
+      if (result.query === request.query) completed = { phase: "result", request, result, next: continuation(request, result), continuing };
     } catch {
-      if (visit === generation.current) setUnavailable(true);
-    } finally {
-      if (visit === generation.current) {
-        pending.current = false;
-        setAction(null);
-      }
+      // Never expose exception text or dispatch a replacement.
     }
+    if (pending.current !== request) return;
+    if (continuing && document.activeElement === button &&
+        !(completed.phase === "result" && completed.next)) origin.current?.focus();
+    pending.current = null;
+    setState(completed);
   }
 
-  const paging = result?.kind === "FIXTURE_ONLY" && result.query === "list_open_listings" ? result.observation : undefined;
-  const list = requests.find(request => request.query === "list_open_listings");
-  const recovery = requests.find(request => request.query === "get_operation_recovery");
-  const resultCut = result?.kind === "FIXTURE_ONLY" && result.query === "get_operation_recovery" &&
-    "body" in result.observation && result.observation.body.status === "CUT_AVAILABLE" ? result.observation.accepted_through : undefined;
-
+  const guard = { "aria-disabled": loading, "aria-describedby": loading ? status : undefined };
   return <details><summary>{t("market.fixtureReads")}</summary>
-    <div className="actions">{requests.map(request => <button key={request.query} type="button" disabled={!!action}
-      onClick={() => { void read(request); }}>{request.query}</button>)}</div>
-    <p role="status" aria-busy={!!action}>
-      {unavailable && t("market.fixtureReadFailed")}
-      {result?.kind === "NOT_BOUND" && <>{result.kind} · {t("market.browserUnavailable")}</>}
-      {result?.kind === "REFUSED" && <SafeText value={`${result.status} · ${result.error}`} />}
-      {result?.kind === "FIXTURE_ONLY" && <>{result.kind} · <SafeText value={readFacts(result) || t("market.emptyFixtures")} /></>}
-      {result?.query === "get_operation_recovery" && result.kind !== "NOT_BOUND" && <> · {t("market.noRetryAuthority")}</>}
-    </p>
-    {paging?.body.next_cursor && list && <button type="button" onClick={() => {
-      if (!paging.body.next_cursor) return;
-      void read({ query: list.query, input: { ...list.input, cursor: paging.body.next_cursor, minimum_watermark: paging.accepted_through } });
-    }}>{t("market.next")}</button>}
-    {recovery && resultCut && <button type="button" onClick={() => {
-      const { actor, operation_id, trace_id, subject } = recovery.input;
-      const context = { actor, subject, through: resultCut };
-      if (operation_id !== undefined) void read({ query: recovery.query, input: { ...context, operation_id } });
-      else if (trace_id !== undefined) void read({ query: recovery.query, input: { ...context, trace_id } });
-    }}>{t("market.recoveryRead")}</button>}
+    <div className="actions">{requests.map(request => <button key={request.query} type="button" {...guard}
+      onClick={event => { void read(request, event.currentTarget); }}>{request.query}</button>)}</div>
+    <div id={status} role="status" aria-atomic="true">
+      {state.phase !== "idle" && <div>{t("market.activeRead", { query: state.request.query })}</div>}
+      {loading && t("market.loadingRead")}
+      {state.phase === "unavailable" && t("market.fixtureReadFailed")}
+      {state.phase === "result" && <Observation result={state.result} />}
+      {(state.phase === "unavailable" || state.phase === "result") && <div>
+        {!next && t("market.reviewRead")}
+        {next?.query === "list_open_listings" && t("market.moreRead")}
+        {state.request.query === "get_operation_recovery" && <> {t("market.noRetryAuthority")}</>}
+      </div>}
+    </div>
+    <div aria-busy={loading}>{action && <button ref={follow} type="button" {...guard}
+      onClick={event => { if (next) void read(next, event.currentTarget, true); }}>
+      {t(action.query === "list_open_listings" ? "market.next" : "market.recoveryRead")}
+    </button>}</div>
   </details>;
 }
