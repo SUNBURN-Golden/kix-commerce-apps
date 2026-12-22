@@ -1,3 +1,4 @@
+import { pinDigest } from "../src/booking-journey-intent";
 import { memoryStore, installAttemptStorage } from "./support/session-store";
 import { createOrganizerDesk } from "../src/organizer-desk";
 import { writeDeskAttempt } from "../src/desk-attempts";
@@ -571,4 +572,24 @@ it("does not send a booking write when storage accepts the intent but ignores th
   expect(store.getItem(counterKey)).toBe("1");
   expect(store.getItem(intentKey)).toBeNull();
   expect(calls).toHaveLength(0);
+});
+
+it("keeps ambiguous journey history fenced across reloads", async () => {
+  const store = memoryStore();
+  const key = "kix-journey-intent:core:stub:x";
+  const raw = JSON.stringify({ v: 1, pinDigest, mode: "stub", eventId: "x", branch: null,
+    step: "prepare_trade", operationId: "jrn:x:1:prepare_trade",
+    lastConfirmed: { step: "create_event", operationId: "jrn:x:1:create_event" },
+  }).replace('"lastConfirmed":{', '"lastConfirmed":{"st\\u0065p":null,');
+  store.setItem(key, raw);
+  for (let reload = 0; reload < 2; reload++) {
+    const { desk, calls } = stubDesk(async (input, shape) => shape.invokeLocalCall(input), store);
+    await desk.send("x", "create_event");
+    const { rows } = desk.view("x");
+    expect(rows[0]).toMatchObject({ code: "SESSION_EVIDENCE_LOST", operationId: null });
+    expect(rows.some(row => row.status === "confirmed" || row.receipt != null)).toBe(false);
+    expect(calls).toHaveLength(0);
+    expect(store.keys()).toEqual([key]);
+    expect(store.getItem(key)).toBe(raw);
+  }
 });

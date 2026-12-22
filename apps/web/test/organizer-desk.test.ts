@@ -556,3 +556,23 @@ it("publishes counter exhaustion through the organizer workspace sender", async 
   expect(await desk.sendItem(eventId, "create_event", DRAFT)).toMatchObject({ status: "FENCED", code: "COUNTER_EXHAUSTED", operationId: null });
   expect(calls).toHaveLength(0);
 });
+
+it("keeps ambiguous organizer history fenced across reloads", async () => {
+  const store = memoryStore();
+  const key = "kix-organizer-intent:stub:x";
+  const raw = JSON.stringify({ v: 1, pinDigest, mode: "stub", desk: "organizer", scope: "x", scopeDigest: null,
+    step: "close_sales", operationId: "org:x:1:close_sales",
+    lastConfirmed: { step: "create_event", operationId: "org:x:1:create_event" },
+  }).replace('"lastConfirmed":{', '"lastConfirmed":{"st\\u0065p":null,');
+  store.setItem(key, raw);
+  for (let reload = 0; reload < 2; reload++) {
+    const { desk, calls } = stubDesk(async (input, shape) => shape.invokeLocalCall(input), store);
+    await desk.sendItem("x", "create_event", DRAFT);
+    const { rows } = desk.view("x");
+    expect(rows[0]).toMatchObject({ code: "SESSION_EVIDENCE_LOST", operationId: null });
+    expect(rows.some(row => row.status === "confirmed" || row.receipt != null)).toBe(false);
+    expect(calls).toHaveLength(0);
+    expect(store.keys()).toEqual([key]);
+    expect(store.getItem(key)).toBe(raw);
+  }
+});

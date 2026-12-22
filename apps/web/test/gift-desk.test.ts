@@ -1,3 +1,4 @@
+import { pinDigest } from "../src/booking-journey-intent";
 import { memoryStore, installAttemptStorage } from "./support/session-store";
 import { describe, expect, it } from "vitest";
 import {
@@ -316,4 +317,24 @@ it.each(["gift+demo", "gift % 다음, 🎟️"])("retains a pending resolution f
   await reopened.desk.send("gift-independent", "offer_gift", DRAFT);
   expect(reopened.calls).toHaveLength(1);
   expect(store.getItem(key)).toBe(raw);
+});
+
+it("keeps ambiguous gift history fenced across reloads", async () => {
+  const store = memoryStore();
+  const key = "kix-gift-intent:stub:x";
+  const raw = JSON.stringify({ v: 1, pinDigest, mode: "stub", desk: "gift", scope: "x", scopeDigest: null,
+    step: "accept_gift", operationId: "gft:x:1:accept_gift",
+    lastConfirmed: { step: "offer_gift", operationId: "gft:x:1:offer_gift" },
+  }).replace('"lastConfirmed":{', '"lastConfirmed":{"st\\u0065p":null,');
+  store.setItem(key, raw);
+  for (let reload = 0; reload < 2; reload++) {
+    const { desk, calls } = stubDesk(async (input, shape) => shape.invokeLocalCall(input), store);
+    await desk.send("x", "offer_gift", DRAFT);
+    const { rows } = desk.view("x");
+    expect(rows[0]).toMatchObject({ code: "SESSION_EVIDENCE_LOST", operationId: null });
+    expect(rows.some(row => row.status === "confirmed" || row.receipt != null)).toBe(false);
+    expect(calls).toHaveLength(0);
+    expect(store.keys()).toEqual([key]);
+    expect(store.getItem(key)).toBe(raw);
+  }
 });
