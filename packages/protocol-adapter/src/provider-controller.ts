@@ -165,6 +165,10 @@ function contextKeyOf(parts: Pick<ProviderContext, "environment" | "domain" | "a
   return [parts.environment, parts.domain, parts.actorRef, String(parts.incarnation)].join("|");
 }
 
+function copySnapshot(snapshot: ProviderSnapshot): ProviderSnapshot {
+  return structuredClone(snapshot);
+}
+
 function copyIntent(intent: ProviderIntent): ProviderIntent {
   return {
     ...intent,
@@ -223,17 +227,25 @@ export class ProviderJourneyController {
   }
 
   state(): ProviderControllerState {
+    let { readState, readDetail } = this;
+    let snapshot: ProviderSnapshot | null = null;
+    try {
+      if (this.snapshot !== null) snapshot = copySnapshot(this.snapshot);
+    } catch (error) {
+      readState = "unavailable";
+      readDetail = error instanceof Error && error.message.length > 0 ? error.message : "The snapshot could not be copied.";
+    }
     let freshness: ProviderFreshness = "UNAVAILABLE";
-    if (this.readState === "ready" || this.readState === "empty") {
+    if (readState === "ready" || readState === "empty") {
       freshness = this.refreshRequired === null ? "CURRENT" : "STALE";
-    } else if (this.readState === "stale") {
+    } else if (readState === "stale") {
       freshness = "STALE";
     }
     return {
       context: { ...this.context },
-      readState: this.readState,
-      readDetail: this.readDetail,
-      snapshot: this.snapshot,
+      readState,
+      readDetail,
+      snapshot,
       freshness,
       refreshRequired: this.refreshRequired,
       intents: this.intents.map(copyIntent),
@@ -280,6 +292,9 @@ export class ProviderJourneyController {
     let outcome: ProviderReadOutcome;
     try {
       outcome = await this.port.read({ contextKey: key, actorRef: this.context.actorRef, watermarkFloor: this.floor });
+      if (outcome.kind === "ready") {
+        outcome = { kind: "ready", snapshot: copySnapshot(outcome.snapshot) };
+      }
     } catch (error) {
       outcome = { kind: "unknown", message: error instanceof Error ? error.message : "The read failed." };
     }
