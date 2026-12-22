@@ -182,6 +182,18 @@ export type NotifyActResult =
   | { kind: "FENCED"; fence: NotifyFence }
   | { kind: "NOT_SENT"; reason: NotifyNotSentReason; detail: string };
 
+function copyActRecord(record: NotifyActRecord): NotifyActRecord {
+  const { receipt } = record;
+  return {
+    ...record,
+    action: { ...record.action },
+    receipt: receipt && {
+      ...receipt,
+      destination: receipt.destination && { ...receipt.destination },
+    },
+  };
+}
+
 function contextKeyOf(parts: Pick<NotifyContext, "environment" | "domain" | "actorRef" | "scope" | "incarnation">): string {
   return [parts.environment, parts.domain, parts.actorRef, parts.scope.tenantId, parts.scope.role, String(parts.incarnation)].join("|");
 }
@@ -689,7 +701,8 @@ export class NotificationInboxController {
     this.notify();
     let outcome: NotifyActOutcome;
     try {
-      outcome = await this.port.act(structuredClone(request));
+      // The source may already have acted even if its answer cannot be copied.
+      outcome = structuredClone(await this.port.act(structuredClone(request)));
     } catch (error) {
       outcome = { kind: "unknown", message: failureText(error) };
     }
@@ -708,12 +721,12 @@ export class NotificationInboxController {
     }
     this.notify();
     if (record.phase === "applied") {
-      return { kind: "APPLIED", record };
+      return { kind: "APPLIED", record: copyActRecord(record) };
     }
     if (record.phase === "unknown" || record.phase === "refused") {
-      return { kind: "UNKNOWN", record };
+      return { kind: "UNKNOWN", record: copyActRecord(record) };
     }
-    return { kind: "REJECTED", record };
+    return { kind: "REJECTED", record: copyActRecord(record) };
   }
 
   private record(seq: number, action: NotifyActionRequest, outcome: NotifyActOutcome): NotifyActRecord {

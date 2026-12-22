@@ -10,6 +10,8 @@ import {
   createNotBoundNotificationInbox,
   createStubNotificationInbox,
   type NotificationInboxPort,
+  type NotifyActRecord,
+  type NotifyReceipt,
   type NotifyScenario,
 } from "../src/index.js";
 
@@ -535,4 +537,131 @@ it("roles on the same inbox subject cannot bypass or expose an unresolved reques
   expect(client.state().last).toEqual(original);
   expect(client.state().counters.acts).toBe(1);
   expect(client.state().earlierUnknown).toBe(1);
+});
+
+function corruptReceipt(receipt: NotifyReceipt): void {
+  if (receipt.destination?.kind === "authority") receipt.destination.ref = "trd-9999";
+  if (receipt.destination?.kind === "support") receipt.destination.inquiryRef = "nqy-9999";
+  Object.assign(receipt, {
+    kind: receipt.kind === "resolved" ? "read-marked" : "resolved",
+    notificationRef: "ntf-9999",
+    checkedGeneration: 99,
+    confirmsEconomicEffect: true,
+    externalSendWired: true,
+  });
+}
+
+function corruptRecord(record: NotifyActRecord): void {
+  record.action.kind = record.action.kind === "resolve" ? "mark-read" : "resolve";
+  record.action.notificationRef = "ntf-9999";
+  record.seq = 99;
+  record.phase = record.phase === "applied" ? "unknown" : "applied";
+  record.code = "FORGED";
+  record.detail = "forged";
+  if (record.receipt) corruptReceipt(record.receipt);
+}
+
+describe("notification action evidence ownership", () => {
+  it.each([
+    ["mark-read", "ntf-0001", null],
+    ["resolve", "ntf-0001", { kind: "authority", ref: "trd-0001" }],
+    ["resolve", "ntf-0002", { kind: "support", inquiryRef: "nqy-0001" }],
+  ] as const)("isolates %s on %s from port, result and state mutations", async (kind, notificationRef, destination) => {
+    const { client, port } = controller();
+    const act = port.act.bind(port);
+    const receipts: NotifyReceipt[] = [];
+    const generations: number[] = [];
+    port.act = async (request) => {
+      generations.push(request.scope.grantGeneration);
+      const outcome = await act(request);
+      if (outcome.kind === "applied") receipts.push(outcome.receipt);
+      return outcome;
+    };
+    await ready(client);
+    const result = await (kind === "resolve" ? client.resolveAction(notificationRef) : client.markRead(notificationRef));
+    if (result.kind !== "APPLIED" || !receipts[0]) throw new Error("Expected a completed action");
+    const baseline = client.state();
+    expect(baseline.last).toEqual({
+      seq: 1, action: { kind, notificationRef }, phase: "applied", code: null, detail: null,
+      receipt: {
+        kind: destination ? "resolved" : "read-marked", notificationRef, destination,
+        checkedGeneration: 1, confirmsEconomicEffect: false, externalSendWired: false,
+      },
+    });
+    corruptReceipt(receipts[0]);
+    expect(result.record).toEqual(baseline.last);
+    expect(client.state()).toEqual(baseline);
+    const portEvidence = structuredClone(receipts[0]);
+    corruptRecord(result.record);
+    expect(receipts[0]).toEqual(portEvidence);
+    expect(client.state()).toEqual(baseline);
+    const published = client.state().last;
+    if (!published) throw new Error("Missing published action");
+    corruptRecord(published);
+    expect(client.state()).toEqual(baseline);
+    expect(await client.resolveAction("ntf-0001")).toMatchObject({ kind: "NOT_SENT", reason: "stale-read" });
+    await ready(client);
+    expect((await client.resolveAction("ntf-0001")).kind).toBe("APPLIED");
+    expect(generations).toEqual([1, 1]);
+  });
+
+  it("keeps the source rejection after the caller edits the record", async () => {
+    const { client, port } = controller();
+    await ready(client);
+    port.synthetic("rotate-grant", "ngr-0001");
+    const result = await client.markRead("ntf-0001");
+    if (result.kind !== "REJECTED") throw new Error("Expected stale generation rejection");
+    const baseline = client.state();
+    expect(baseline.last).toMatchObject({
+      phase: "rejected", code: "GENERATION_STALE", receipt: null,
+      action: { kind: "mark-read", notificationRef: "ntf-0001" },
+    });
+    corruptRecord(result.record);
+    expect(client.state()).toEqual(baseline);
+    expect(port.effects().acts).toBe(1);
+  });
+
+  it.each([
+    ["response loss", "act-lost", "unknown"],
+    ["a refused resolve", "resolve-claims", "refused"],
+    ["an uncloneable reply", "clean", "unknown"],
+  ] as const)("protects unresolved evidence after %s", async (_cause, scenario, phase) => {
+    const { client, port } = controller({ scenario });
+    if (scenario === "clean") {
+      const act = port.act.bind(port);
+      port.act = async (request) => Object.assign(await act(request), { uncloneable: () => 0 });
+    }
+    await ready(client);
+    const result = await client.resolveAction("ntf-0001");
+    if (result.kind !== "UNKNOWN") throw new Error("Expected an unresolved action");
+    const baseline = client.state();
+    const fence = { reason: "unknown-outcome", action: "resolve", seq: 1 };
+    expect(baseline.fence).toEqual(fence);
+    expect(baseline.last).toMatchObject({ phase, receipt: null, action: { kind: "resolve", notificationRef: "ntf-0001" } });
+    corruptRecord(result.record);
+    expect(client.state()).toEqual(baseline);
+    const published = client.state();
+    if (!published.fence || !published.last) throw new Error("Missing unresolved evidence");
+    published.fence.action = "mark-read";
+    corruptRecord(published.last);
+    const blocked = await client.markRead("ntf-0002");
+    if (blocked.kind !== "FENCED" || blocked.fence.reason !== "unknown-outcome") throw new Error("Missing fence");
+    blocked.fence.seq = 99;
+    blocked.fence.action = "mark-read";
+    await ready(client);
+    expect(client.state()).toMatchObject({ fence, last: baseline.last, earlierUnknown: 0 });
+    client.switchRole("buyer");
+    expect(client.state()).toMatchObject({ fence, last: baseline.last, earlierUnknown: 1 });
+    client.switchRole("organizer");
+    expect(client.state()).toMatchObject({ fence, last: null, earlierUnknown: 1 });
+    expect(await client.resolveAction("ntf-0001")).toEqual({ kind: "FENCED", fence });
+    client.switchRole("buyer");
+    client.switchTenant(NOTIFY_FOREIGN);
+    expect(client.state()).toMatchObject({ fence: null, last: null, earlierUnknown: 1 });
+    client.switchTenant(baseline.context.scope.tenantId);
+    await ready(client);
+    expect(client.state()).toMatchObject({ fence, last: baseline.last, earlierUnknown: 1 });
+    expect(await client.markRead("ntf-0002")).toEqual({ kind: "FENCED", fence });
+    expect(port.effects().acts).toBe(1);
+  });
 });
