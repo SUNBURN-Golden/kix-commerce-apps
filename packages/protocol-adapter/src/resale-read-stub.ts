@@ -18,6 +18,19 @@ type Command = ReturnType<typeof commandFor>;
 const RECOVERY_RECEIPTS = 128;
 const RECOVERY_IDENTITIES = 2048;
 
+// App-local fixture limits, independent of recovery receipts and identities.
+const STUB_READ_CUTS = 64;
+const STUB_READ_CURSORS = 128;
+
+function retainBounded<K, V>(entries: Map<K, V>, key: K, value: V, capacity: number): void {
+  // Map.set preserves the original FIFO position when a token is reissued.
+  entries.set(key, value);
+  if (entries.size > capacity) {
+    const oldest = entries.keys().next();
+    if (!oldest.done) entries.delete(oldest.value);
+  }
+}
+
 const identifier = { type: "string", minLength: 1, maxLength: 100 };
 const natural = { type: "integer", minimum: 0 };
 const listingLimit = { type: "integer", minimum: 1, maximum: 100, default: 20 };
@@ -135,7 +148,7 @@ export class StubResaleReads {
     };
     const token = sha256Hex(JSON.stringify(values));
     const cut = { ...values, token };
-    this.cuts.set(token, cut);
+    retainBounded(this.cuts, token, cut, STUB_READ_CUTS);
     return cut;
   }
 
@@ -190,7 +203,11 @@ export class StubResaleReads {
       const end = offset + limit;
       const truncated = end < entries.length;
       const next_cursor = truncated ? sha256Hex(JSON.stringify([watermark.token, input.actor, limit, end])).slice(0, 54) : null;
-      if (next_cursor) this.cursors.set(next_cursor, { actor: input.actor, limit, position: watermark.journal_entries, offset: end });
+      if (next_cursor) {
+        retainBounded(this.cursors, next_cursor, {
+          actor: input.actor, limit, position: watermark.journal_entries, offset: end,
+        }, STUB_READ_CURSORS);
+      }
       return observed({ entries: entries.slice(offset, end), next_cursor, truncated }, watermark);
     }
     const notFound = refused(404, "NOT_FOUND");
