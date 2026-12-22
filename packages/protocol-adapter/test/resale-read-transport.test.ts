@@ -8,10 +8,11 @@ import { FSM_BASE_KEYS } from "../src/commerce-journey-fixture.js";
 import { HttpProtocolAdapter, echoIntegrationGateHeaders } from "../src/http-adapter.js";
 import { StubProtocolAdapter } from "../src/stub-adapter.js";
 import { dispatchResaleRead as browserRead } from "../src/adapter-transport.browser.js";
-import { PRODUCT_RESALE_READS, type ResaleReadRequest } from "../src/resale-market-reads.js";
+import { PRODUCT_RESALE_READS, type ResaleReadRequest, type ResaleReadWatermark } from "../src/resale-market-reads.js";
 import { RESALE_READ_PATHS } from "../src/resale-read-paths.js";
 import { STUB_RESALE_REQUEST_SCHEMAS } from "../src/resale-read-stub.js";
 import { dispatchResaleRead, ResaleRecoveryAttempts, verifyResaleReadGrant } from "../src/resale-read-transport.node.js";
+import { journeyFor } from "./support/commerce-journey.js";
 import { fixtureJourney, through } from "./support/resale-journey.js";
 
 const base = "http://127.0.0.1:8765";
@@ -499,5 +500,149 @@ describe("resale read qualification and exchange", () => {
         observation: { body: { presentation: { version, current_version: 2, matches_current_right: matches } } },
       });
     }
+  });
+});
+
+describe("stub read retention", () => {
+  const query = "get_operation_recovery";
+  const unknown = { kind: "FIXTURE_ONLY", query, source: "stub", observation: { status: "UNKNOWN", retry_granted: false } };
+  const clock = (index: number) => ({
+    actor: FIXTURE_ACTOR, operation_id: `clock-${index}`,
+    subject: { action: "resale_set_clock", field: "subject_id", id: "clock" },
+  });
+  function writeClock(adapter: StubProtocolAdapter, index: number) {
+    return adapter.advanceCommerceJourney({
+      step: "resale-clock", operationId: clock(index).operation_id, idempotencyKey: `clock-key-${index}`, links: {},
+    });
+  }
+  async function page(adapter: StubProtocolAdapter, actor = "viewer") {
+    const result = await adapter.readResale({ query: list.query, input: { actor, limit: 1 } });
+    if (result.kind !== "FIXTURE_ONLY" || result.source !== "stub") throw new Error("Expected a stub page");
+    return result.observation;
+  }
+  const unmet = { kind: "REFUSED", status: 422, error: "READ_WATERMARK_UNMET", retry_granted: false };
+
+  it("retains the last 64 distinct cuts and requires covering evidence even for retained receipts", async () => {
+    const adapter = new StubProtocolAdapter();
+    const cuts: ResaleReadWatermark[] = [];
+    for (let index = 0; index < 96; index++) {
+      await writeClock(adapter, index);
+      cuts.push((await page(adapter)).accepted_through);
+      if ([63, 64, 65, 96].includes(cuts.length)) {
+        const reads = await adapter["resaleReads"];
+        expect(reads!["cuts"].size).toBe(Math.min(64, cuts.length));
+        expect([...reads!["cuts"].values()]).toEqual(cuts.slice(-64));
+      }
+    }
+    expect(new Set(cuts.map(cut => cut.token)).size).toBe(96);
+    const oldest = cuts[32]!;
+    const newest = cuts[95]!;
+    for (const minimum_watermark of [oldest, newest]) {
+      await expect(adapter.readResale({ ...list, input: { ...list.input, minimum_watermark } })).resolves.toMatchObject({
+        kind: "FIXTURE_ONLY", observation: { accepted_through: newest },
+      });
+    }
+    for (const minimum_watermark of [
+      cuts[0]!, cuts[31]!, { ...oldest, generation: "x".repeat(32) }, { ...oldest, source: "settlement" },
+    ]) {
+      await expect(adapter.readResale({ ...list, input: { ...list.input, minimum_watermark } })).resolves.toEqual({
+        ...unmet, query: list.query,
+      });
+    }
+    const input = { ...list.input, minimum_watermark: cuts[0]! };
+    for (const request of [
+      { ...list, input: { ...input, cursor: "x".repeat(54) } },
+      { query: "get_listing", input: { ...input, listing_id: "listing" } },
+      { query: "get_right", input: { ...input, right_id: "right" } },
+      { query: "get_presentation", input: { ...input, right_id: "right", version: 1, holder_role: "viewer" } },
+    ] as const) {
+      await expect(adapter.readResale(request)).resolves.toEqual({ ...unmet, query: request.query });
+    }
+    await expect(adapter.readResale({ query, input: { ...clock(0), through: cuts[0]! } })).resolves.toEqual(unknown);
+    await expect(adapter.readResale({ query, input: { ...clock(95), through: oldest } })).resolves.toEqual(unknown);
+    await expect(adapter.readResale({ query, input: { ...clock(0), through: oldest } })).resolves.toMatchObject({
+      observation: { body: { status: "ACCEPTED", retry_granted: false }, accepted_through: oldest },
+    });
+    await expect(adapter.readResale({ query, input: { ...clock(0), request_cut: true } })).resolves.toMatchObject({
+      observation: { body: { status: "CUT_AVAILABLE", retry_granted: false }, accepted_through: newest },
+    });
+  });
+
+  it("shares the FIFO across sources without promoting a reissued settlement cut", async () => {
+    const adapter = new StubProtocolAdapter();
+    await adapter.advanceCommerceJourney({
+      step: "settle-resale-initiate", operationId: "init", idempotencyKey: "key-init", links: {},
+    });
+    const selector = {
+      actor: FIXTURE_ACTOR, operation_id: "init",
+      subject: { action: "settlement_initiate", field: "settlement_id", id: "settle-resale" },
+    };
+    const request = { query, input: { ...selector, request_cut: true } } as const;
+    const result = await adapter.readResale(request);
+    if (result.kind !== "FIXTURE_ONLY" || !("body" in result.observation)) throw new Error("Expected settlement cut");
+    const cut = result.observation.accepted_through;
+    expect(cut.source).toBe("settlement");
+    await expect(adapter.readResale({ ...list, input: { ...list.input, minimum_watermark: cut } })).resolves.toEqual({
+      ...unmet, query: list.query,
+    });
+    for (let index = 0; index < 63; index++) {
+      await writeClock(adapter, index);
+      await page(adapter);
+    }
+    await expect(adapter.readResale(request)).resolves.toEqual(result);
+    await writeClock(adapter, 63);
+    await page(adapter);
+    await expect(adapter.readResale({
+      query: "get_settlement", input: { actor: FIXTURE_ACTOR, listing_id: "listing-A", minimum_watermark: cut },
+    })).resolves.toEqual({ ...unmet, query: "get_settlement" });
+    await expect(adapter.readResale({ query, input: { ...selector, through: cut } })).resolves.toEqual(unknown);
+    await expect(adapter.readResale(request)).resolves.toEqual(result);
+  });
+
+  it("retains 128 cursors in issue order until the next accepted resale write", async () => {
+    const adapter = new StubProtocolAdapter();
+    await writeClock(adapter, 0);
+    await through(fixtureJourney(adapter), "market-list");
+    const booking = journeyFor("resale", adapter);
+    while (booking.state().confirmed !== "list-A") {
+      const next = booking.state().next;
+      if (!next) throw new Error("Missing listing setup");
+      expect(await booking.run(next), next).toMatchObject({ kind: "CONFIRMED" });
+    }
+    const reads = await adapter["resaleReads"];
+    const cursors: string[] = [];
+    const actor = (index: number) => `viewer-${index}`;
+    const first = await page(adapter, actor(0));
+    expect(first.body).toMatchObject({ entries: [{ listing_id: "list-1" }], truncated: true });
+    for (let index = 0; index < 192; index++) {
+      const current = index === 0 ? first : await page(adapter, actor(index));
+      expect(current.accepted_through).toEqual(first.accepted_through);
+      if (!current.body.next_cursor) throw new Error("Expected cursor");
+      cursors.push(current.body.next_cursor);
+      if (cursors.length === 128) expect(await page(adapter, actor(0))).toEqual(first);
+      if ([127, 128, 129, 192].includes(cursors.length)) {
+        expect(reads!["cursors"].size).toBe(Math.min(128, cursors.length));
+        expect([...reads!["cursors"].keys()]).toEqual(cursors.slice(-128));
+      }
+    }
+    expect(new Set(cursors).size).toBe(192);
+    const resume = (index: number, viewer = actor(index), limit = 1) =>
+      adapter.readResale({ query: list.query, input: { actor: viewer, limit, cursor: cursors[index]! } });
+    const refused = { kind: "REFUSED", query: list.query, status: 422, error: "READ_CURSOR_REFUSED", retry_granted: false };
+    await expect(resume(0)).resolves.toEqual(refused);
+    await expect(resume(63)).resolves.toEqual(refused);
+    await expect(resume(64, actor(65))).resolves.toEqual(refused);
+    await expect(resume(64, actor(64), 2)).resolves.toEqual(refused);
+    for (const index of [64, 191]) {
+      await expect(resume(index)).resolves.toMatchObject({
+        observation: { body: { entries: [{ listing_id: "listing-A" }], next_cursor: null, truncated: false } },
+      });
+    }
+    await expect(adapter.readResale({ query, input: { ...clock(0), through: first.accepted_through } })).resolves.toMatchObject({
+      observation: { body: { status: "ACCEPTED", retry_granted: false } },
+    });
+    await writeClock(adapter, 1);
+    expect(reads!["cursors"].size).toBe(0);
+    await expect(resume(191)).resolves.toEqual(refused);
   });
 });
