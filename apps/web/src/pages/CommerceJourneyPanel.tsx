@@ -1,3 +1,5 @@
+import { connectedHandler, fixtureStale } from "../connectivity/write-guard";
+import { useConnectivity } from "../connectivity/ConnectivityProvider";
 import { useState, useSyncExternalStore } from "react";
 import { CommerceJourney, commerceStepAfter, type CommerceJourneyBranch } from "../../../../packages/protocol-adapter/src/commerce-journey";
 import { commerceJourneyRead, type CommerceJourneyNotBound, type CommerceJourneyStep } from "../../../../packages/protocol-adapter/src/commerce-journey-command";
@@ -64,7 +66,7 @@ function open(eventId: string, branch: CommerceJourneyBranch) {
 }
 
 async function send(session: OpenJourney, step: CommerceJourneyStep) {
-  if (session.refusal) return;
+  if (session.refusal || !connectedHandler() || fixtureStale(protocol)) return;
   const answer = session.journey.run(step);
   publish();
   const outcome = await answer.catch(() => {
@@ -87,6 +89,8 @@ export default function CommerceJourneyPanel({ eventId }: { eventId: string }) {
   useSyncExternalStore(subscribe, version, version);
   const { locale } = useLocale();
   const t = copy[locale];
+  useConnectivity();
+  const stale = fixtureStale(protocol);
   const session = active?.eventId === eventId ? active : undefined;
   const state = session?.journey.state();
   const stored = active ? null : readBookingIntent(pageSessionStore(), protocol.describe().environment, commerceStepAfter);
@@ -97,6 +101,7 @@ export default function CommerceJourneyPanel({ eventId }: { eventId: string }) {
     <section className="panel" aria-labelledby="commerce-fsm-title">
       <h2 id="commerce-fsm-title">{t.title}</h2>
       <p>{desk[locale]["desk.booking.simulated"]}</p>
+      {stale && !history && !state?.fenced && <p role="status">{t.reconnect}</p>}
       {session && state ? <>
         <dl className="facts" aria-live="polite">
           {Object.entries(state.facts).map(([key, fact]) => <div key={key} data-commerce-fact={key}>
@@ -113,7 +118,7 @@ export default function CommerceJourneyPanel({ eventId }: { eventId: string }) {
         </p>
         <div className="row-actions">
           {[state.next, state.decline].map((step) => step && <ConnectivityWriteButton
-            key={step} type="button" data-commerce-step={step} disabled={Boolean(session.refusal) || state.fenced || state.pending !== null} requiresFresh={false}
+            key={step} type="button" data-commerce-step={step} disabled={stale || Boolean(session.refusal) || state.fenced || state.pending !== null} requiresFresh={false}
             onClick={() => void send(session, step)}>{t.steps[step === "settle-resale-capture" || step === "settle-refund-capture" ? "mock-claim" : step]}</ConnectivityWriteButton>)}
         </div>
       </> : history ? <>
@@ -123,7 +128,7 @@ export default function CommerceJourneyPanel({ eventId }: { eventId: string }) {
       </> : stored === EVIDENCE_LOST ? <p role="status">{stored}</p> :
         active || stored ? <p>{t.openElsewhere}</p> : <div className="row-actions">
         {(["resale", "admission", "refund"] as const).map((branch) =>
-          <button key={branch} type="button" data-commerce-branch={branch} onClick={() => open(eventId, branch)}>{t[branch]}</button>)}
+          <button key={branch} type="button" disabled={stale} data-commerce-branch={branch} onClick={() => open(eventId, branch)}>{t[branch]}</button>)}
       </div>}
       <button type="button" className="ghost" onClick={() => setQuery(commerceJourneyRead("get_booking"))}>{t.read}</button>
       {query && <p role="status"><strong>{query.kind}</strong> · <code>{query.query}</code> · {t.readReason}</p>}

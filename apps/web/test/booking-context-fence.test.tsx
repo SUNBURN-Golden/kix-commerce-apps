@@ -17,6 +17,7 @@ const A = "evt_lanterns", B = "evt_paper_orchestra";
 async function mount() {
   const adapter = new StubProtocolAdapter();
   const port = {
+    getBooking: adapter.getBooking.bind(adapter),
     listPerformances: vi.fn(() => adapter.listPerformances()),
     placeHold: vi.fn((input: { eventId: string; quantity: number }) => adapter.placeHold(input)),
     releaseHold: vi.fn((id: string) => adapter.releaseHold(id)),

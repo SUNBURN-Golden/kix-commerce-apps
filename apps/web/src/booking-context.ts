@@ -6,7 +6,7 @@ import { messages } from "./i18n/desk-catalogue";
 import { protocol } from "./connectivity/desk-protocol";
 import { connectedHandler, ConnectivityInterrupted } from "./connectivity/write-guard";
 
-type Port = Pick<CommerceProtocol, "listPerformances" | "placeHold" | "releaseHold" | "confirmBooking">;
+type Port = Pick<CommerceProtocol, "getBooking" | "listPerformances" | "placeHold" | "releaseHold" | "confirmBooking">;
 type Kind = "hold" | "release" | "confirm";
 interface Pending { readonly token: symbol; readonly kind: Kind; readonly eventId: string; readonly quantity: number | null; readonly holdId: string | null }
 export interface BookingContext {
@@ -102,6 +102,24 @@ export function createBookingContextStore({ port }: { port: Port }) {
       return () => { listeners.delete(listener); };
     },
     load,
+    refresh(eventId: string) {
+      const record = getSnapshot(eventId);
+      return record.pending || record.readState === "loading" ? load(eventId) : read(eventId);
+    },
+    async transferred(eventId: string, bookingId: string) {
+      const { booking } = getSnapshot(eventId);
+      if (booking?.bookingId !== bookingId) return;
+      // A confirmed transfer retires the old right even if the follow-up read fails.
+      const retired = Object.freeze({ ...booking, status: "transferred" as const });
+      patch(eventId, { booking: retired });
+      try {
+        const current = await port.getBooking(bookingId);
+        if (current?.bookingId === bookingId && current.eventId === eventId && current.status === "transferred" &&
+            getSnapshot(eventId).booking === retired) patch(eventId, { booking: Object.freeze({ ...current }) });
+      } catch {
+        // Keep the confirmed transfer.
+      }
+    },
     setQuantity: (eventId: string, quantity: string) => {
       const record = getSnapshot(eventId);
       if (!record.pending && !record.blocked && !record.hold && !record.booking) patch(eventId, { quantity, writeError: null });

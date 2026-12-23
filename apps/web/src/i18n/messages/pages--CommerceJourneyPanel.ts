@@ -1,6 +1,7 @@
 import { messages as desk } from "../desk-catalogue";
 
 const en = {
+  reconnect: "Connection changed. This fixture cannot verify its current state. Reload to start a new mock session. Unresolved requests stay blocked.",
   title: "Protocol commerce journey",
   paymentObservation: "Payment observation", ticketIssuance: "Ticket issuance", admission: "Admission",
   resale: "Resale", reservationCancellation: "Reservation cancellation", refundBinding: "Mock refund binding", refundAcceptance: "Mock refund acceptance", refund: "Cancel and refund",
@@ -9,6 +10,7 @@ const en = {
   read: "Read current booking", readReason: "The pinned gate has no booking read endpoint.",
 };
 const ko = {
+  reconnect: "연결이 변경되어 현재 모의 상태를 확인할 수 없습니다. 새 모의 세션을 시작하려면 새로고침하세요. 미확인 요청은 계속 차단됩니다.",
   title: "프로토콜 거래 여정",
   paymentObservation: "결제 관측", ticketIssuance: "티켓 발급", admission: "입장",
   resale: "재판매", reservationCancellation: "예약 취소", refundBinding: "모의 환불 연결", refundAcceptance: "모의 환불 수락", refund: "취소 및 환불",
